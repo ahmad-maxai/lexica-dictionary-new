@@ -1,0 +1,60 @@
+{
+  "assignment": "LEXICA Assignment 022 — Arabic Corpus Recovery",
+  "compiledDatabaseLicenseModel": "Multi-source attribution with ShareAlike compliance (CC BY-SA 4.0 & GFDL + CC BY-SA 3.0 + CC BY 2.0 FR + CC0 1.0 + WordNet 3.0)",
+  "shareAlikeTriggered": true,
+  "shareAlikeReason": "Ingestion of Arabic Wiktionary (CC BY-SA 4.0 & GFDL), Kaikki/English Wiktionary (CC BY-SA 4.0 & GFDL), and Open Multilingual WordNet Arabic v2 (CC BY-SA 3.0) requires attribution notices and ShareAlike distribution of derivative lexicon packs.",
+  "gplExcluded": true,
+  "machineTranslatedExcluded": true,
+  "sources": [
+    {
+      "id": 1,
+      "code": "arwiktionary",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "shareAlikeRequired": true,
+      "attributionRequired": true,
+      "commercialAllowed": true,
+      "modificationAllowed": true,
+      "attributionText": "Copyright Wikimedia Contributors (ar.wiktionary.org). Licensed under CC BY-SA 4.0 & GFDL."
+    },
+    {
+      "id": 2,
+      "code": "kaikki-en-wikt-ar",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "shareAlikeRequired": true,
+      "attributionRequired": true,
+      "commercialAllowed": true,
+      "modificationAllowed": true,
+      "attributionText": "Copyright Wikimedia Contributors & Tatu Ylönen (Kaikki.org / Wiktextract). Licensed under CC BY-SA 4.0 & GFDL."
+    },
+    {
+      "id": 3,
+      "code": "wikidata-q13955",
+      "license": "CC0 1.0",
+      "shareAlikeRequired": false,
+      "attributionRequired": false,
+      "commercialAllowed": true,
+      "modificationAllowed": true,
+      "attributionText": "Wikidata Lexemes contributors (wd:Q13955), CC0 1.0 Universal Public Domain Dedication."
+    },
+    {
+      "id": 4,
+      "code": "omw-arb",
+      "license": "CC BY-SA 3.0; WordNet 3.0",
+      "shareAlikeRequired": true,
+      "attributionRequired": true,
+      "commercialAllowed": true,
+      "modificationAllowed": true,
+      "attributionText": "Arabic WordNet v2 (Abouenour, Bouzoubaa, Rosso 2015; Alkhalifa, Elkateb 2007, CC BY-SA 3.0) paired with Princeton WordNet 3.0 glosses."
+    },
+    {
+      "id": 5,
+      "code": "tatoeba-ara",
+      "license": "CC BY 2.0 FR",
+      "shareAlikeRequired": false,
+      "attributionRequired": true,
+      "commercialAllowed": true,
+      "modificationAllowed": true,
+      "attributionText": "Tatoeba Project Arabic-English sentence contributors (CC BY 2.0 FR)."
+    }
+  ]
+}

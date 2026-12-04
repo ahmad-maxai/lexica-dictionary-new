@@ -8,6 +8,8 @@ import { hausaPackService } from './services/hausaPackService';
 import { hausaSqliteRepo } from './services/hausaSqliteRepository';
 import { yorubaPackService } from './services/yorubaPackService';
 import { yorubaSqliteRepo } from './services/yorubaSqliteRepository';
+import { arabicPackService } from './services/arabicPackService';
+import { arabicSqliteRepo } from './services/arabicSqliteRepository';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Navigation, NavigationTab } from './components/Navigation';
 import { HomeScreen } from './components/HomeScreen';
@@ -29,6 +31,7 @@ export default function App() {
   const [englishPackVersionTick, setEnglishPackVersionTick] = useState(0);
   const [hausaPackVersionTick, setHausaPackVersionTick] = useState(0);
   const [yorubaPackVersionTick, setYorubaPackVersionTick] = useState(0);
+  const [arabicPackVersionTick, setArabicPackVersionTick] = useState(0);
 
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus(() => {
@@ -40,13 +43,18 @@ export default function App() {
     const unsubYo = yorubaPackService.subscribeStatus(() => {
       setYorubaPackVersionTick((t) => t + 1);
     });
+    const unsubAr = arabicPackService.subscribeStatus(() => {
+      setArabicPackVersionTick((t) => t + 1);
+    });
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
+    void arabicPackService.refreshStatus();
     return () => {
       unsubEn();
       unsubHa();
       unsubYo();
+      unsubAr();
     };
   }, []);
 
@@ -55,6 +63,7 @@ export default function App() {
     const enIds = preferences.savedWordIds.filter((id) => id.startsWith('en-sqlite-'));
     const haIds = preferences.savedWordIds.filter((id) => /^ha-\d+$/.test(id));
     const yoIds = preferences.savedWordIds.filter((id) => /^yo-sqlite-\d+$/.test(id));
+    const arIds = preferences.savedWordIds.filter((id) => /^ar-sqlite-\d+$/.test(id));
     const promises: Promise<WordEntry[]>[] = [];
 
     if (enIds.length > 0 && englishSqliteRepo.isPackActive()) {
@@ -65,6 +74,9 @@ export default function App() {
     }
     if (yoIds.length > 0 && yorubaSqliteRepo.isPackActive()) {
       promises.push(yorubaSqliteRepo.getEntriesByIds(yoIds).catch(() => []));
+    }
+    if (arIds.length > 0 && arabicSqliteRepo.isPackActive()) {
+      promises.push(arabicSqliteRepo.getEntriesByIds(arIds).catch(() => []));
     }
 
     if (promises.length === 0) {
@@ -84,7 +96,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [preferences.savedWordIds, englishPackVersionTick, hausaPackVersionTick, yorubaPackVersionTick]);
+  }, [preferences.savedWordIds, englishPackVersionTick, hausaPackVersionTick, yorubaPackVersionTick, arabicPackVersionTick]);
 
   // Synchronize dark mode class, theme color, document language & RTL/LTR direction
   useEffect(() => {
@@ -333,6 +345,12 @@ export default function App() {
             }
             if (/^yo-sqlite-\d+$/.test(id)) {
               void yorubaSqliteRepo.getEntryById(id).then((found) => {
+                if (found) setSelectedWord(found);
+              });
+              return;
+            }
+            if (/^ar-sqlite-\d+$/.test(id)) {
+              void arabicSqliteRepo.getEntryById(id).then((found) => {
                 if (found) setSelectedWord(found);
               });
               return;

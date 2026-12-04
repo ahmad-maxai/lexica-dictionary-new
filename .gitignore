@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 build/
 dist/
 coverage/
@@ -13,3 +13,5 @@ android/app/build/
 android/build/
 android/local.properties
 public/lexica-debug.apk
+lexica_arabic_core.db
+lexica_arabic_extended.db

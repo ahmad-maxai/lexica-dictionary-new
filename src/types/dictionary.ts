@@ -69,10 +69,12 @@ export interface WordSense {
   definition: string;
   definitionHa?: string | null;
   definitionYo?: string | null;
+  definitionAr?: string | null;
   definitionEn?: string | null;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
+    | 'arabic_monolingual_definition'
     | 'english_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
@@ -141,6 +143,7 @@ export interface ConflictSourceVersion {
   license: string;
   definitionHa?: string | null;
   definitionYo?: string | null;
+  definitionAr?: string | null;
   definitionEn?: string | null;
   definitionType: string;
   verificationStatus: string;
@@ -172,15 +175,19 @@ export interface WordEntry {
   definition: string;
   definitionHa?: string | null;
   definitionYo?: string | null;
+  definitionAr?: string | null;
   definitionEn: string;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
+    | 'arabic_monolingual_definition'
     | 'english_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
     | 'unavailable';
   culturalNote?: string | null;
+  morphologicalPattern?: string | null;
+  rootProvenance?: string | null;
   /** Structured sense list (populated in shared database layer) */
   senses?: WordSense[];
   /** Inflected and morphological variants */
@@ -223,7 +230,8 @@ export interface StandardSearchResult {
     | 'pinyin'
     | 'morphology'
     | 'synonym'
-    | 'definition';
+    | 'definition'
+    | 'root';
   matchedTerm: string;
   score: number;
 }
@@ -238,7 +246,7 @@ export interface StandardSearchResponse {
   hasMore?: boolean;
   offset?: number;
   limit?: number;
-  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'starter-corpus' | 'web-preview-fallback';
+  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'starter-corpus' | 'web-preview-fallback';
 }
 
 export interface MultilingualSenseMatch {

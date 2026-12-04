@@ -105,6 +105,13 @@ public class EnglishPackInstallerPlugin extends Plugin {
         return "yo".equalsIgnoreCase(lang) || (packId != null && packId.startsWith("yo-"));
     }
 
+    private boolean isArabic(PluginCall call) {
+        if (call == null) return false;
+        String lang = call.getString("lang", "");
+        String packId = call.getString("packId", "");
+        return "ar".equalsIgnoreCase(lang) || (packId != null && packId.startsWith("ar-"));
+    }
+
     private boolean isExtendedLayer(PluginCall call) {
         if (call == null) return false;
         String layer = call.getString("packLayer", "core");
@@ -114,12 +121,14 @@ public class EnglishPackInstallerPlugin extends Plugin {
     private String getPackDisplayLabel(PluginCall call) {
         if (isHausa(call)) return "Hausa";
         if (isYoruba(call)) return "Yoruba";
+        if (isArabic(call)) return "Arabic";
         return "English";
     }
 
     private File getActiveDb(File dir, PluginCall call) {
         if (isHausa(call)) return new File(dir, "lexica_hausaSQLite.db");
         if (isYoruba(call)) return new File(dir, "lexica_yorubaSQLite.db");
+        if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db");
         return new File(dir, ACTIVE_DB_NAME);
     }
 
@@ -134,10 +143,12 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isExtendedLayer(call)) {
             if (isHausa(call)) return new File(dir, "lexica_hausa_extended.db.tmp");
             if (isYoruba(call)) return new File(dir, "lexica_yoruba_extended.db.tmp");
+            if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.tmp");
             return new File(dir, "lexica_english_extended.db.tmp");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausaSQLite.db.tmp");
         if (isYoruba(call)) return new File(dir, "lexica_yorubaSQLite.db.tmp");
+        if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db.tmp");
         return new File(dir, TMP_DB_NAME);
     }
 
@@ -145,10 +156,12 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isExtendedLayer(call)) {
             if (isHausa(call)) return new File(dir, "lexica_hausa_extended.db.bak");
             if (isYoruba(call)) return new File(dir, "lexica_yoruba_extended.db.bak");
+            if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.bak");
             return new File(dir, "lexica_english_extended.db.bak");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausaSQLite.db.bak");
         if (isYoruba(call)) return new File(dir, "lexica_yorubaSQLite.db.bak");
+        if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db.bak");
         return new File(dir, BACKUP_DB_NAME);
     }
 
@@ -156,10 +169,12 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isExtendedLayer(call)) {
             if (isHausa(call)) return new File(dir, "lexica_hausa_extended.db.gz.part");
             if (isYoruba(call)) return new File(dir, "lexica_yoruba_extended.db.gz.part");
+            if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.gz.part");
             return new File(dir, "lexica_english_extended.db.gz.part");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausa.db.gz.part");
         if (isYoruba(call)) return new File(dir, "lexica_yoruba.db.gz.part");
+        if (isArabic(call)) return new File(dir, "lexica_arabic.db.gz.part");
         return new File(dir, PART_GZ_NAME);
     }
 
@@ -167,16 +182,19 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isExtendedLayer(call)) {
             if (isHausa(call)) return new File(dir, "lexica_hausa_extended.db.gz.meta.json");
             if (isYoruba(call)) return new File(dir, "lexica_yoruba_extended.db.gz.meta.json");
+            if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.gz.meta.json");
             return new File(dir, "lexica_english_extended.db.gz.meta.json");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausa.db.gz.meta.json");
         if (isYoruba(call)) return new File(dir, "lexica_yoruba.db.gz.meta.json");
+        if (isArabic(call)) return new File(dir, "lexica_arabic.db.gz.meta.json");
         return new File(dir, META_FILE_NAME);
     }
 
     private File getExtendedDb(File dir, PluginCall call) {
         if (isHausa(call)) return new File(dir, "lexica_hausa_extended.db");
         if (isYoruba(call)) return new File(dir, "lexica_yoruba_extended.db");
+        if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db");
         return new File(dir, EXTENDED_DB_NAME);
     }
 
@@ -1234,9 +1252,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
         String dbPath = target.optString("dbPath", "");
         boolean isHa = dbPath.contains("hausa");
         boolean isYo = dbPath.contains("yoruba");
+        boolean isAr = dbPath.contains("arabic");
         File extDb = new File(
             packsDir,
-            isHa ? "lexica_hausa_extended.db" : (isYo ? "lexica_yoruba_extended.db" : EXTENDED_DB_NAME)
+            isHa ? "lexica_hausa_extended.db" : (isYo ? "lexica_yoruba_extended.db" : (isAr ? "lexica_arabic_extended.db" : EXTENDED_DB_NAME))
         );
         boolean extInstalled = false;
         int resolvedTotalSenses = "core".equals(packLayer) ? corePrimarySenses : metaSummary.optInt("total_senses", corePrimarySenses);

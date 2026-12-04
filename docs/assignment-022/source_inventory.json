@@ -1,0 +1,106 @@
+{
+  "assignment": "LEXICA Assignment 022 — Arabic Corpus Recovery",
+  "targetLanguage": "ar",
+  "retrievalDate": "2026-11-25",
+  "includedSources": [
+    {
+      "sourceId": 1,
+      "code": "arwiktionary",
+      "name": "Arabic Wiktionary (ar.wiktionary.org)",
+      "role": "Primary source of native Arabic monolingual definitions, Arabic usage examples, semantic relations, and triliteral/quadriliteral roots",
+      "sourceUrl": "https://dumps.wikimedia.org/arwiktionary/latest/arwiktionary-latest-pages-articles.xml.bz2",
+      "dumpVersion": "2026-11-01",
+      "compressedFileBytes": 21694139,
+      "license": "CC BY-SA 4.0 & GFDL",
+      "machineTranslated": false,
+      "decision": "INCLUDED"
+    },
+    {
+      "sourceId": 2,
+      "code": "kaikki-en-wikt-ar",
+      "name": "English Wiktionary Arabic via Kaikki.org (Wiktextract)",
+      "role": "Primary source of English glosses, IPA pronunciations, etymologies, ar-root templates, bilingual examples, and real conjugated/inflected forms",
+      "sourceUrl": "https://kaikki.org/dictionary/Arabic/kaikki.org-dictionary-Arabic.jsonl",
+      "dumpVersion": "2026-10-30 (from enwiktionary 2026-10-01)",
+      "uncompressedFileBytes": 868082330,
+      "rawRecords": 233417,
+      "license": "CC BY-SA 4.0 & GFDL",
+      "machineTranslated": false,
+      "decision": "INCLUDED"
+    },
+    {
+      "sourceId": 3,
+      "code": "wikidata-q13955",
+      "name": "Wikidata Lexemes Arabic (wd:Q13955)",
+      "role": "Public-domain structured Arabic lexemes, Arabic/English senses, and P5920 root links",
+      "sourceUrl": "https://query.wikidata.org/sparql",
+      "dumpVersion": "2026-11-25",
+      "lexemeFileBytes": 3613726,
+      "rootsFileBytes": 4968795,
+      "license": "CC0 1.0",
+      "machineTranslated": false,
+      "decision": "INCLUDED"
+    },
+    {
+      "sourceId": 4,
+      "code": "omw-arb",
+      "name": "Open Multilingual WordNet Arabic v2 + Princeton WordNet 3.0",
+      "role": "Curated academic Arabic synset lemmas and roots paired with Princeton WordNet 3.0 English synset glosses",
+      "sourceUrl": "https://github.com/omwn/omw-data/tree/main/wns/arb",
+      "dumpVersion": "Arabic WordNet v2 (2015) / PWN 3.0",
+      "tabFileBytes": 1928339,
+      "rawRows": 54966,
+      "license": "CC BY-SA 3.0; WordNet 3.0",
+      "machineTranslated": false,
+      "decision": "INCLUDED"
+    },
+    {
+      "sourceId": 5,
+      "code": "tatoeba-ara",
+      "name": "Tatoeba Arabic-English Sentence Corpus",
+      "role": "Authentic contributor-authored Arabic usage sentences paired with English translations",
+      "sourceUrl": "https://downloads.tatoeba.org/exports/",
+      "dumpVersion": "2026-11-21",
+      "araFileBytes": 772392,
+      "linksFileBytes": 299775,
+      "engFileBytes": 24954390,
+      "license": "CC BY 2.0 FR",
+      "machineTranslated": false,
+      "decision": "INCLUDED"
+    }
+  ],
+  "excludedSources": [
+    {
+      "code": "arabic-wordnet-v4",
+      "name": "Salah-Sal/arabic-wordnet-v4",
+      "sourceUrl": "https://github.com/Salah-Sal/arabic-wordnet-v4",
+      "license": "CC BY 4.0 (synthetic AI translation disclosure)",
+      "decision": "EXCLUDED",
+      "reason": "Primary repository README.md and NOTICE explicitly state all 120,630 synsets were machine-translated from OEWN 2024 using Google Gemini 3 Pro Preview and Anthropic Claude. Excluded from Core human/community corpus."
+    },
+    {
+      "code": "quranic-arabic-corpus",
+      "name": "Quranic Arabic Corpus",
+      "sourceUrl": "https://corpus.quran.com/download/",
+      "license": "Contradictory verbatim-only header + GPL reference",
+      "decision": "EXCLUDED",
+      "reason": "Download header explicitly states 'Permission is granted to copy and distribute verbatim copies of this file, but CHANGING IT IS NOT ALLOWED', creating a license incompatibility/no-modification blocker."
+    },
+    {
+      "code": "qabas-birzeit",
+      "name": "Birzeit University Qabas Lexical Database",
+      "sourceUrl": "https://sina.birzeit.edu/qabas/",
+      "license": "Copyright 2024 Birzeit University (license unverified for bulk redistribution)",
+      "decision": "EXCLUDED",
+      "reason": "No verified bulk downloadable open-licensed dataset export permitting Schema v4 compilation."
+    },
+    {
+      "code": "arramooz-alwaseet",
+      "name": "Arramooz Alwaseet Arabic Dictionary",
+      "sourceUrl": "https://github.com/linuxscout/arramooz",
+      "license": "GPL",
+      "decision": "EXCLUDED",
+      "reason": "GNU GPL copyleft propagation is incompatible with downstream multi-licensed CC BY-SA / CC0 / WordNet-3.0 pack distribution without full GPL relicensing."
+    }
+  ]
+}

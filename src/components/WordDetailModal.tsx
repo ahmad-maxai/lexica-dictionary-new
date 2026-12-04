@@ -286,6 +286,21 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                   <span className="text-[#345E4C] dark:text-[#7E9E88]">{word.register}</span>
                 </>
               )}
+              {word.sourceLang === 'ar' && word.isMonolingualSqlite && word.definitionType && (
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                    word.definitionType === 'english_gloss'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-900/40'
+                      : 'bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]'
+                  }`}
+                >
+                  {word.definitionType === 'arabic_monolingual_definition'
+                    ? 'تعريف عربي'
+                    : word.definitionType === 'bilingual_explanation'
+                      ? 'ثنائي اللغة'
+                      : 'English Gloss'}
+                </span>
+              )}
             </div>
 
             {/* Dialect Pronunciation Variants (from Wiktionary IPA metadata) */}
@@ -314,14 +329,13 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
               </div>
             )}
 
-            {/* Honest English-Gloss-Only Notice for Hausa & Yoruba */}
-            {(word.sourceLang === 'ha' || word.sourceLang === 'yo') &&
+            {/* Honest English-Gloss-Only Notice for Hausa, Yoruba & Arabic */}
+            {(word.sourceLang === 'ha' || word.sourceLang === 'yo' || word.sourceLang === 'ar') &&
               word.isMonolingualSqlite &&
               word.definitionType === 'english_gloss' && (
                 <div className="mt-3 p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/40 text-[11px] text-amber-900 dark:text-amber-200">
-                  English translation only — a verified human-authored{' '}
-                  {word.sourceLang === 'yo' ? 'Yoruba-to-Yoruba' : 'Hausa-to-Hausa'} explanation is not yet available in
-                  open-licensed sources.
+                  English gloss only — an Arabic/vernacular monolingual explanation is not yet available for this entry in
+                  verified open-licensed sources.
                 </div>
               )}
 
@@ -337,6 +351,10 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                     word.sourceLang === 'yo' &&
                     word.isMonolingualSqlite &&
                     Boolean(sense.definitionYo);
+                  const hasSplitArEn =
+                    word.sourceLang === 'ar' &&
+                    word.isMonolingualSqlite &&
+                    Boolean(sense.definitionAr);
                   return (
                     <div
                       key={sense.id}
@@ -346,7 +364,10 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                           : 'space-y-1'
                       }
                     >
-                      <div className="text-sm sm:text-base leading-relaxed text-slate-800 dark:text-slate-200">
+                      <div
+                        dir={hasSplitArEn ? 'rtl' : word.sourceLang === 'ar' && word.definitionType === 'english_gloss' ? 'ltr' : undefined}
+                        className={`text-sm sm:text-base leading-relaxed text-slate-800 dark:text-slate-200 ${hasSplitArEn ? 'font-arabic text-right' : ''}`}
+                      >
                         {senses.length > 1 && (
                           <span className="font-bold text-[#204031] dark:text-[#7E9E88] me-1.5">
                             {sense.senseNumber}.
@@ -362,11 +383,13 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                             ? sense.definitionHa
                             : hasSplitYoEn
                               ? sense.definitionYo
-                              : sense.definition}
+                              : hasSplitArEn
+                                ? sense.definitionAr
+                                : sense.definition}
                         </span>
                       </div>
 
-                      {(hasSplitHaEn || hasSplitYoEn) && sense.definitionEn && (
+                      {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn) && sense.definitionEn && (
                         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                           <span className="font-semibold text-slate-700 dark:text-slate-300 me-1">English:</span>
                           {sense.definitionEn}
@@ -620,13 +643,25 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
               </h3>
 
               {word.rootWord && (
-                <div className="text-xs">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {copy.wordDetail.linguisticRoot}{' '}
+                <div className="text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {copy.wordDetail.linguisticRoot}{' '}
+                    </span>
+                    <span dir="rtl" className="font-arabic text-[#C47248] dark:text-[#E28D70] font-semibold">
+                      {word.rootWord}
+                    </span>
                   </span>
-                  <span dir="ltr" className="font-mono text-[#C47248] dark:text-[#E28D70] font-medium">
-                    {word.rootWord}
-                  </span>
+                  {word.morphologicalPattern && (
+                    <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Pattern: <span className="font-arabic">{word.morphologicalPattern}</span>
+                    </span>
+                  )}
+                  {word.rootProvenance && (
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      ({word.rootProvenance})
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -756,6 +791,11 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                         {ver.definitionYo && (
                           <p className="text-xs text-slate-800 dark:text-slate-200">
                             <span className="font-semibold">YO:</span> {ver.definitionYo}
+                          </p>
+                        )}
+                        {ver.definitionAr && (
+                          <p dir="rtl" className="text-xs text-slate-800 dark:text-slate-200 font-arabic text-right">
+                            <span className="font-semibold font-sans">AR:</span> {ver.definitionAr}
                           </p>
                         )}
                         {ver.definitionEn && (
