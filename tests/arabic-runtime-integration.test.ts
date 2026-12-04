@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import {
   ARABIC_PACK_MANIFEST,
@@ -23,10 +24,43 @@ let NodeDatabaseSync: (new (path: string, opts?: { readOnly?: boolean }) => {
   close(): void;
 }) | null = null;
 try {
-  const mod = require('node:sqlite') as { DatabaseSync?: typeof NodeDatabaseSync };
-  if (mod?.DatabaseSync) NodeDatabaseSync = mod.DatabaseSync;
+  if (process.env.LEXICA_FORCE_PYTHON_SQLITE !== '1') {
+    const mod = require('node:sqlite') as { DatabaseSync?: typeof NodeDatabaseSync };
+    if (mod?.DatabaseSync) NodeDatabaseSync = mod.DatabaseSync;
+  }
 } catch {
   NodeDatabaseSync = null;
+}
+
+function querySqlitePython<T = unknown>(
+  dbPath: string,
+  sql: string,
+  params: unknown[] = [],
+  attachPath?: string | null
+): T[] {
+  const py = `
+import json, sqlite3, sys
+payload = json.load(sys.stdin)
+db_path = payload["dbPath"]
+attach_path = payload.get("attachPath")
+sql_text = payload.get("sql", "").strip()
+conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+conn.row_factory = sqlite3.Row
+if attach_path:
+    conn.execute("ATTACH DATABASE ? AS ext;", (attach_path,))
+try:
+    cur = conn.execute(sql_text, payload.get("params", []))
+    rows = [dict(r) for r in cur.fetchall()]
+    print(json.dumps(rows))
+finally:
+    conn.close()
+`;
+  const out = execFileSync('python3', ['-c', py], {
+    input: JSON.stringify({ dbPath, attachPath, sql, params }),
+    encoding: 'utf8',
+    maxBuffer: 25 * 1024 * 1024,
+  });
+  return JSON.parse(out) as T[];
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -36,9 +70,10 @@ function sha256Buffer(buf: Buffer): string {
 class DiskBackedNodeSqliteExecutor {
   private db: InstanceType<NonNullable<typeof NodeDatabaseSync>> | null = null;
   private dbPath: string | null = null;
+  private attachedPath: string | null = null;
 
   public isOpen(): boolean {
-    return this.db !== null;
+    return this.db !== null || this.dbPath !== null;
   }
 
   public getDbPath(): string | null {
@@ -46,12 +81,13 @@ class DiskBackedNodeSqliteExecutor {
   }
 
   public async open(dbPath: string): Promise<void> {
-    assert.ok(NodeDatabaseSync, 'Node 22+ built-in node:sqlite DatabaseSync is required for real integration tests.');
     if (this.db && this.dbPath === dbPath) return;
-    if (this.db) {
+    if (this.isOpen()) {
       await this.close();
     }
-    this.db = new NodeDatabaseSync(dbPath, { readOnly: true });
+    if (NodeDatabaseSync) {
+      this.db = new NodeDatabaseSync(dbPath, { readOnly: true });
+    }
     this.dbPath = dbPath;
   }
 
@@ -61,14 +97,37 @@ class DiskBackedNodeSqliteExecutor {
       this.db = null;
     }
     this.dbPath = null;
+    this.attachedPath = null;
   }
 
   public async query<T = Record<string, unknown>>(statement: string, values: unknown[] = []): Promise<T[]> {
-    if (!this.db || !this.dbPath) {
+    if (!this.isOpen() || !this.dbPath) {
       throw new Error('Arabic SQLite connection is not open.');
     }
-    const stmt = this.db.prepare(statement);
-    return stmt.all(...values) as T[];
+    const upper = statement.trim().toUpperCase();
+    if (upper.startsWith('ATTACH') && values[0]) {
+      this.attachedPath = String(values[0]);
+      if (this.db) {
+        this.db.prepare(statement).all(...values);
+      }
+      return [] as T[];
+    }
+    if (upper.startsWith('DETACH')) {
+      this.attachedPath = null;
+      if (this.db) {
+        try {
+          this.db.prepare(statement).all(...values);
+        } catch {
+          // ignore
+        }
+      }
+      return [] as T[];
+    }
+    if (this.db) {
+      const stmt = this.db.prepare(statement);
+      return stmt.all(...values) as T[];
+    }
+    return querySqlitePython<T>(this.dbPath, statement, values, this.attachedPath);
   }
 }
 
@@ -116,7 +175,6 @@ async function main() {
   console.log('LEXICA ASSIGNMENT 032 ARABIC RUNTIME INTEGRATION TEST SUITE');
   console.log('================================================================\n');
 
-  assert.ok(NodeDatabaseSync, 'node:sqlite DatabaseSync must be available in test runtime');
   setArabicSqliteIntegrationEnabled(true);
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lexica-ar-032-'));
@@ -183,35 +241,51 @@ async function main() {
         let totalSenses = 0;
         let totalWordForms = 0;
 
-        if (coreExists && NodeDatabaseSync) {
-          const db = new NodeDatabaseSync(nativeCoreDbPath, { readOnly: true });
-          try {
-            const check = db.prepare('PRAGMA quick_check;').get() as { quick_check?: string };
-            if (check?.quick_check !== 'ok') {
-              throw new Error('Core SQLite quick_check failed');
-            }
-            const metaRows = db.prepare('SELECT key, value FROM metadata;').all() as Array<{
-              key: string;
-              value: string;
-            }>;
-            const meta = new Map(metaRows.map((r) => [r.key, r.value]));
-            acceptedEntries = Number(meta.get('accepted_entries') || 0);
-            distinctHeadwords = Number(meta.get('distinct_headwords') || 0);
-            totalWordForms = Number(meta.get('total_word_forms') || 0);
-            totalSenses = acceptedEntries;
-          } finally {
-            db.close();
+        if (coreExists) {
+          const checkRows = NodeDatabaseSync
+            ? (() => {
+                const db = new NodeDatabaseSync(nativeCoreDbPath, { readOnly: true });
+                try {
+                  return {
+                    check: db.prepare('PRAGMA quick_check;').get() as { quick_check?: string },
+                    metaRows: db.prepare('SELECT key, value FROM metadata;').all() as Array<{
+                      key: string;
+                      value: string;
+                    }>,
+                  };
+                } finally {
+                  db.close();
+                }
+              })()
+            : {
+                check: querySqlitePython<{ quick_check?: string }>(nativeCoreDbPath, 'PRAGMA quick_check;')[0],
+                metaRows: querySqlitePython<{ key: string; value: string }>(
+                  nativeCoreDbPath,
+                  'SELECT key, value FROM metadata;'
+                ),
+              };
+          if (checkRows.check?.quick_check !== 'ok') {
+            throw new Error('Core SQLite quick_check failed');
           }
+          const meta = new Map(checkRows.metaRows.map((r) => [r.key, r.value]));
+          acceptedEntries = Number(meta.get('accepted_entries') || 0);
+          distinctHeadwords = Number(meta.get('distinct_headwords') || 0);
+          totalWordForms = Number(meta.get('total_word_forms') || 0);
+          totalSenses = acceptedEntries;
         }
 
-        if (extExists && NodeDatabaseSync) {
-          const extDb = new NodeDatabaseSync(nativeExtDbPath, { readOnly: true });
-          try {
-            const row = extDb.prepare('SELECT COUNT(*) AS c FROM senses_ext;').get() as { c: number };
-            if (row?.c) totalSenses = Number(row.c);
-          } finally {
-            extDb.close();
-          }
+        if (extExists) {
+          const row = NodeDatabaseSync
+            ? (() => {
+                const extDb = new NodeDatabaseSync(nativeExtDbPath, { readOnly: true });
+                try {
+                  return extDb.prepare('SELECT COUNT(*) AS c FROM senses_ext;').get() as { c: number };
+                } finally {
+                  extDb.close();
+                }
+              })()
+            : querySqlitePython<{ c: number }>(nativeExtDbPath, 'SELECT COUNT(*) AS c FROM senses_ext;')[0];
+          if (row?.c) totalSenses = Number(row.c);
         }
 
         return {
