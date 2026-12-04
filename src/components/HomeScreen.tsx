@@ -18,6 +18,9 @@ import { searchHausaStandardUnified } from '../services/hausaSearchCoordinator';
 import { isYorubaSqliteIntegrationEnabled } from '../config/yorubaDictionaryConfig';
 import { yorubaPackService, type YorubaPackStatus } from '../services/yorubaPackService';
 import { searchYorubaStandardUnified } from '../services/yorubaSearchCoordinator';
+import { isArabicSqliteIntegrationEnabled } from '../config/arabicDictionaryConfig';
+import { arabicPackService, type ArabicPackStatus } from '../services/arabicPackService';
+import { searchArabicStandardUnified } from '../services/arabicSearchCoordinator';
 import { audioService } from '../services/audioService';
 import { SearchInputField } from './SearchInputField';
 import {
@@ -98,6 +101,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [asyncYorubaResponse, setAsyncYorubaResponse] = useState<StandardSearchResponse | null>(null);
   const [isYorubaSearching, setIsYorubaSearching] = useState(false);
 
+  const [arabicPackStatus, setArabicPackStatus] = useState<ArabicPackStatus>(() =>
+    arabicPackService.getCachedStatus()
+  );
+  const [asyncArabicResponse, setAsyncArabicResponse] = useState<StandardSearchResponse | null>(null);
+  const [isArabicSearching, setIsArabicSearching] = useState(false);
+
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus((status) => {
       setEnglishPackStatus(status);
@@ -108,10 +117,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const unsubYo = yorubaPackService.subscribeStatus((status) => {
       setYorubaPackStatus(status);
     });
+    const unsubAr = arabicPackService.subscribeStatus((status) => {
+      setArabicPackStatus(status);
+    });
     return () => {
       unsubEn();
       unsubHa();
       unsubYo();
+      unsubAr();
     };
   }, []);
 
@@ -238,6 +251,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     };
   }, [dictionaryMode, sourceLang, searchQuery, yorubaPackStatus.installed]);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (
+      dictionaryMode !== 'standard' ||
+      sourceLang !== 'ar' ||
+      !trimmed ||
+      !isArabicSqliteIntegrationEnabled()
+    ) {
+      setAsyncArabicResponse(null);
+      setIsArabicSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsArabicSearching(true);
+    searchArabicStandardUnified(trimmed, { limit: 20, offset: 0 })
+      .then((res) => {
+        if (!cancelled) {
+          setAsyncArabicResponse(res);
+          setIsArabicSearching(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAsyncArabicResponse({
+            status: 'error',
+            language: 'ar',
+            query: trimmed,
+            results: [],
+            engineSource: 'sqlite-ar',
+            message: err instanceof Error ? err.message : 'Unable to search offline Arabic dictionary.',
+          });
+          setIsArabicSearching(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dictionaryMode, sourceLang, searchQuery, arabicPackStatus.installed, arabicPackStatus.extendedInstalled]);
+
   const handleSelectSearchResult = (entry: WordEntry) => {
     if (searchQuery.trim() && onRecordSearch) {
       onRecordSearch(searchQuery.trim());
@@ -280,6 +334,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (sourceLang === 'en' && isEnglishSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'ha' && isHausaSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'yo' && isYorubaSqliteIntegrationEnabled()) return null;
+    if (sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()) return null;
     return dictionaryDb.searchStandard(searchQuery.trim(), sourceLang);
   }, [dictionaryMode, searchQuery, sourceLang]);
 
@@ -290,6 +345,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       ? asyncHausaResponse
       : dictionaryMode === 'standard' && sourceLang === 'yo' && isYorubaSqliteIntegrationEnabled()
       ? asyncYorubaResponse
+      : dictionaryMode === 'standard' && sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()
+      ? asyncArabicResponse
       : syncStandardResponse;
 
   // Engine 2: Multilingual Search
@@ -588,9 +645,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               )}
               {dictionaryMode === 'standard' &&
                 (standardResponse?.engineSource === 'sqlite-ha' ||
-                  standardResponse?.engineSource === 'sqlite-yo') && (
+                  standardResponse?.engineSource === 'sqlite-yo' ||
+                  standardResponse?.engineSource === 'sqlite-ar') && (
                 <span className="ms-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
-                  {standardResponse.engineSource === 'sqlite-yo' ? 'Yoruba SQLite' : 'Hausa SQLite'}
+                  {standardResponse.engineSource === 'sqlite-yo'
+                    ? 'Yoruba SQLite'
+                    : standardResponse.engineSource === 'sqlite-ar'
+                      ? 'Arabic SQLite'
+                      : 'Hausa SQLite'}
                 </span>
               )}
               {dictionaryMode === 'standard' && standardResponse?.engineSource === 'web-preview-fallback' && (
@@ -642,6 +704,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                               {copy.search.synonymMatchLabel} {matchedTerm}
                             </span>
                           )}
+                          {matchedField === 'root' && (
+                            <span className="text-[11px] text-[#345E4C] dark:text-[#7E9E88] font-medium">
+                              Root: <span className="font-arabic">{entry.rootWord || matchedTerm}</span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-baseline gap-2.5">
@@ -670,14 +737,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                               entry.sourceLang === 'yo' &&
                               entry.isMonolingualSqlite &&
                               Boolean(sense.definitionYo);
+                            const hasSplitArEn =
+                              entry.sourceLang === 'ar' &&
+                              entry.isMonolingualSqlite &&
+                              Boolean(sense.definitionAr);
                             const primarySplitText = hasSplitHaEn
                               ? sense.definitionHa
                               : hasSplitYoEn
                                 ? sense.definitionYo
-                                : sense.definition;
+                                : hasSplitArEn
+                                  ? sense.definitionAr
+                                  : sense.definition;
                             return (
                               <div key={sense.id} className="space-y-0.5">
-                                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                                <p
+                                  dir={hasSplitArEn ? 'rtl' : entry.sourceLang === 'ar' && entry.definitionType === 'english_gloss' ? 'ltr' : undefined}
+                                  className={`text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed ${
+                                    hasSplitArEn ? 'font-arabic text-right' : ''
+                                  }`}
+                                >
                                   {senses.length > 1 && (
                                     <span className="font-semibold text-[#345E4C] dark:text-[#7E9E88] me-1.5">
                                       {sense.senseNumber}.
@@ -685,7 +763,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   )}
                                   {primarySplitText}
                                 </p>
-                                {(hasSplitHaEn || hasSplitYoEn) && sense.definitionEn && (
+                                {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn) && sense.definitionEn && (
                                   <p className="text-xs text-slate-500 dark:text-slate-400">
                                     <span className="font-semibold text-slate-600 dark:text-slate-300 me-1">EN:</span>
                                     {sense.definitionEn}
@@ -890,18 +968,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           )}
 
-          {(isEnglishSearching || isHausaSearching || isYorubaSearching) && activeResultCount === 0 && (
+          {(isEnglishSearching || isHausaSearching || isYorubaSearching || isArabicSearching) && activeResultCount === 0 && (
             <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               {isHausaSearching
                 ? 'Searching Hausa dictionary...'
                 : isYorubaSearching
                   ? 'Searching Yoruba dictionary...'
-                  : 'Searching English dictionary...'}
+                  : isArabicSearching
+                    ? 'Searching Arabic dictionary...'
+                    : 'Searching English dictionary...'}
             </div>
           )}
 
           {/* EXPLICIT EMPTY / ERROR STATES */}
-          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
+          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && !isArabicSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
             <div className="py-8 px-4 text-center rounded-2xl bg-white dark:bg-[#15231D] border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
               {currentStatus === 'language_not_installed' || currentStatus === 'error' ? (
                 <AlertCircle className="w-7 h-7 text-[#C47248] mx-auto" />
@@ -916,7 +996,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
                   {currentStatus === 'language_not_installed' &&
-                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo') &&
+                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo' || sourceLang === 'ar') &&
                   standardResponse?.message
                     ? standardResponse.message
                     : currentStatus === 'error' && standardResponse?.message

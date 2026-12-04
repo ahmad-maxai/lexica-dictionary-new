@@ -23,6 +23,13 @@ import {
   type YorubaBenchmarkReport,
   type YorubaInstalledStats,
 } from '../services/yorubaSqliteRepository';
+import { ARABIC_PACK_MANIFEST, isArabicSqliteIntegrationEnabled } from '../config/arabicDictionaryConfig';
+import { arabicPackService, type ArabicPackStatus } from '../services/arabicPackService';
+import {
+  arabicSqliteRepo,
+  type ArabicBenchmarkReport,
+  type ArabicInstalledStats,
+} from '../services/arabicSqliteRepository';
 import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
 import {
   getUiCopy,
@@ -101,8 +108,21 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [isRunningYorubaBenchmark, setIsRunningYorubaBenchmark] = useState(false);
   const [isYorubaExtendedBusy, setIsYorubaExtendedBusy] = useState(false);
 
+  const [arabicStatus, setArabicStatus] = useState<ArabicPackStatus>(() =>
+    arabicPackService.getCachedStatus()
+  );
+  const [arabicProgress, setArabicProgress] = useState<PackInstallProgress>(() =>
+    arabicPackService.getCachedProgress()
+  );
+  const [arabicLiveStats, setArabicLiveStats] = useState<ArabicInstalledStats | null>(null);
+  const [arabicActionError, setArabicActionError] = useState<string | null>(null);
+  const [arabicVerifyMsg, setArabicVerifyMsg] = useState<string | null>(null);
+  const [arabicBenchmarkReport, setArabicBenchmarkReport] = useState<ArabicBenchmarkReport | null>(null);
+  const [isRunningArabicBenchmark, setIsRunningArabicBenchmark] = useState(false);
+  const [isArabicExtendedBusy, setIsArabicExtendedBusy] = useState(false);
+
   const [attributionModalState, setAttributionModalState] = useState<{
-    lang: 'ha' | 'yo';
+    lang: 'ha' | 'yo' | 'ar';
     tab: 'sources' | 'conflicts';
   } | null>(null);
 
@@ -120,9 +140,12 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     const unsubProgressHa = hausaPackService.subscribeProgress(setHausaProgress);
     const unsubStatusYo = yorubaPackService.subscribeStatus(setYorubaStatus);
     const unsubProgressYo = yorubaPackService.subscribeProgress(setYorubaProgress);
+    const unsubStatusAr = arabicPackService.subscribeStatus(setArabicStatus);
+    const unsubProgressAr = arabicPackService.subscribeProgress(setArabicProgress);
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
+    void arabicPackService.refreshStatus();
     return () => {
       unsubStatusEn();
       unsubProgressEn();
@@ -130,6 +153,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       unsubProgressHa();
       unsubStatusYo();
       unsubProgressYo();
+      unsubStatusAr();
+      unsubProgressAr();
     };
   }, []);
 
@@ -152,6 +177,25 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     };
   }, [yorubaStatus.installed, yorubaStatus.extendedInstalled, yorubaStatus.dbPath]);
 
+  useEffect(() => {
+    if (!arabicStatus.installed || !arabicSqliteRepo.isPackActive()) {
+      setArabicLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    arabicSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setArabicLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setArabicLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [arabicStatus.installed, arabicStatus.extendedInstalled, arabicStatus.dbPath]);
+
   const copy = getUiCopy(interfaceLang);
   const content = getContentCopy(interfaceLang);
 
@@ -159,10 +203,12 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const sqliteEnEnabled = isEnglishSqliteIntegrationEnabled();
   const sqliteHaEnabled = isHausaSqliteIntegrationEnabled();
   const sqliteYoEnabled = isYorubaSqliteIntegrationEnabled();
+  const sqliteArEnabled = isArabicSqliteIntegrationEnabled();
   const isNativeAndroid = englishPackService.isNativeAndroid();
   const useSqliteEnglishCard = sqliteEnEnabled && (isNativeAndroid || englishStatus.installed);
   const useSqliteHausaCard = sqliteHaEnabled && (isNativeAndroid || hausaStatus.installed);
   const useSqliteYorubaCard = sqliteYoEnabled && (isNativeAndroid || yorubaStatus.installed);
+  const useSqliteArabicCard = sqliteArEnabled && (isNativeAndroid || arabicStatus.installed);
 
   const totalInstalledBytes = Object.values(liveStats).reduce((sum, stat) => {
     if (stat.code === 'en' && useSqliteEnglishCard) {
@@ -182,6 +228,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (yorubaStatus.extendedInstalled ? yorubaStatus.extendedDbSizeBytes || 0 : 0)
         : sum;
     }
+    if (stat.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed
+        ? sum +
+            (arabicStatus.dbSizeBytes || ARABIC_PACK_MANIFEST.uncompressedSizeBytes) +
+            (arabicStatus.extendedInstalled ? arabicStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
     return stat.isInstalled ? sum + stat.actualSizeBytes : sum;
   }, 0);
   const totalInstalledMb = totalInstalledBytes / (1024 * 1024);
@@ -195,6 +248,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
     if (s.code === 'yo' && useSqliteYorubaCard) {
       return yorubaStatus.installed;
+    }
+    if (s.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed;
     }
     return s.isInstalled;
   }).length;
@@ -213,6 +269,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     if (s.code === 'yo' && useSqliteYorubaCard) {
       return yorubaStatus.installed
         ? sum + (yorubaLiveStats?.acceptedEntries ?? yorubaStatus.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed
+        ? sum + (arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries)
         : sum;
     }
     return sum + s.loadedEntriesCount;
@@ -479,6 +540,112 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
   };
 
+  const handleInstallOrResumeArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setDownloadingCode('ar');
+    try {
+      await arabicPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setArabicActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Arabic SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setArabicBenchmarkReport(null);
+    setArabicLiveStats(null);
+    setDownloadingCode('ar');
+    try {
+      await arabicPackService.removePack();
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Unable to remove Arabic pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    try {
+      const verified = await arabicPackService.verifyInstalledPack();
+      const live = arabicSqliteRepo.isPackActive() ? await arabicSqliteRepo.getInstalledStats() : null;
+      if (live) setArabicLiveStats(live);
+      setArabicVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || ARABIC_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunArabicBenchmark = async () => {
+    setArabicActionError(null);
+    setIsRunningArabicBenchmark(true);
+    try {
+      const report = await arabicSqliteRepo.runBenchmark();
+      setArabicBenchmarkReport(report);
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningArabicBenchmark(false);
+    }
+  };
+
+  const handleInstallArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setIsArabicExtendedBusy(true);
+    try {
+      await arabicPackService.installExtendedPack();
+      setArabicVerifyMsg(
+        'Arabic Extended Companion Pack installed (Semitic roots, additional senses, Tatoeba examples & conflict reviews ready).'
+      );
+    } catch (err) {
+      setArabicActionError(
+        err instanceof Error ? err.message : 'Unable to install Arabic Extended pack.'
+      );
+    } finally {
+      setIsArabicExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setIsArabicExtendedBusy(true);
+    try {
+      await arabicPackService.removeExtendedPack();
+      setArabicVerifyMsg('Arabic Extended Companion Pack removed. Arabic Core pack remains active.');
+    } catch (err) {
+      setArabicActionError(
+        err instanceof Error ? err.message : 'Unable to remove Arabic Extended pack.'
+      );
+    } finally {
+      setIsArabicExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    try {
+      await arabicPackService.verifyExtendedPack();
+      setArabicVerifyMsg('Arabic Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
   const handleExportBackup = async () => {
     setBackupErrorMsg(null);
     setBackupStatusMsg(null);
@@ -582,6 +749,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       }
       return;
     }
+    if (code === 'ar' && useSqliteArabicCard) {
+      if (arabicStatus.installed) {
+        void handleRemoveArabic();
+      } else {
+        void handleInstallOrResumeArabic();
+      }
+      return;
+    }
     setDownloadingCode(code);
     setTimeout(() => {
       onTogglePack(code);
@@ -623,6 +798,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const isEnglishSqliteCard = lang.code === 'en' && useSqliteEnglishCard;
           const isHausaSqliteCard = lang.code === 'ha' && useSqliteHausaCard;
           const isYorubaSqliteCard = lang.code === 'yo' && useSqliteYorubaCard;
+          const isArabicSqliteCard = lang.code === 'ar' && useSqliteArabicCard;
           const pack = installedPacks[lang.code] || {
             code: lang.code,
             installed: stat.isInstalled,
@@ -635,6 +811,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? hausaStatus.installed
             : isYorubaSqliteCard
             ? yorubaStatus.installed
+            : isArabicSqliteCard
+            ? arabicStatus.installed
             : stat.isInstalled;
           const displayVersion = isEnglishSqliteCard
             ? englishStatus.datasetVersion || ENGLISH_PACK_MANIFEST.packVersion
@@ -642,6 +820,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? hausaStatus.datasetVersion || HAUSA_PACK_MANIFEST.packVersion
             : isYorubaSqliteCard
             ? yorubaStatus.datasetVersion || YORUBA_PACK_MANIFEST.packVersion
+            : isArabicSqliteCard
+            ? arabicStatus.datasetVersion || ARABIC_PACK_MANIFEST.packVersion
             : pack.version;
           const isEnglishCoreLayer =
             isEnglishSqliteCard &&
@@ -650,6 +830,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const yorubaManifestBilingualLinks =
             (YORUBA_PACK_MANIFEST.bilingualExplanationCount || 0) +
             (YORUBA_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const arabicManifestBilingualLinks =
+            (ARABIC_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (ARABIC_PACK_MANIFEST.englishGlossOnlyCount || 0);
           const displayEntries = isEnglishSqliteCard
             ? isInstalled
               ? englishStatus.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries
@@ -662,6 +845,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled
               ? yorubaLiveStats?.acceptedEntries ?? yorubaStatus.acceptedEntries
               : YORUBA_PACK_MANIFEST.acceptedEntries
+            : isArabicSqliteCard
+            ? isInstalled
+              ? arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries
+              : ARABIC_PACK_MANIFEST.acceptedEntries
             : stat.loadedEntriesCount;
           const displaySenses = isEnglishSqliteCard
             ? isEnglishCoreLayer
@@ -685,11 +872,25 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     YORUBA_PACK_MANIFEST.corePrimarySenses ||
                     YORUBA_PACK_MANIFEST.acceptedEntries)
               : YORUBA_PACK_MANIFEST.corePrimarySenses || YORUBA_PACK_MANIFEST.acceptedEntries
+            : isArabicSqliteCard
+            ? isInstalled
+              ? arabicLiveStats?.totalSenses ??
+                (arabicStatus.extendedInstalled
+                  ? arabicStatus.totalSenses || ARABIC_PACK_MANIFEST.totalSenses
+                  : arabicStatus.corePrimarySenses ||
+                    arabicStatus.totalSenses ||
+                    ARABIC_PACK_MANIFEST.corePrimarySenses ||
+                    ARABIC_PACK_MANIFEST.acceptedEntries)
+              : ARABIC_PACK_MANIFEST.corePrimarySenses || ARABIC_PACK_MANIFEST.acceptedEntries
             : stat.sensesCount;
           const displayTranslationLinks = isYorubaSqliteCard
             ? isInstalled
               ? yorubaLiveStats?.bilingualLinksCount ?? yorubaManifestBilingualLinks
               : yorubaManifestBilingualLinks
+            : isArabicSqliteCard
+            ? isInstalled && arabicLiveStats
+              ? arabicLiveStats.bilingualExplanationCount + arabicLiveStats.englishGlossOnlyCount
+              : arabicManifestBilingualLinks
             : stat.translationRelationshipsCount;
 
           const isExpanded = expandedLang === lang.code;
@@ -697,7 +898,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             downloadingCode === lang.code ||
             (isEnglishSqliteCard && englishStatus.inProgress) ||
             (isHausaSqliteCard && hausaStatus.inProgress) ||
-            (isYorubaSqliteCard && yorubaStatus.inProgress);
+            (isYorubaSqliteCard && yorubaStatus.inProgress) ||
+            (isArabicSqliteCard && arabicStatus.inProgress);
           const kbSize = Math.round(stat.actualSizeBytes / 1024);
           const enCompressedMb = (ENGLISH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
           const enUncompressedMb = (
@@ -718,6 +920,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isInstalled && yorubaStatus.dbSizeBytes
               ? yorubaStatus.dbSizeBytes
               : YORUBA_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const arCompressedMb = (ARABIC_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const arUncompressedMb = (
+            (isInstalled && arabicStatus.dbSizeBytes
+              ? arabicStatus.dbSizeBytes
+              : ARABIC_PACK_MANIFEST.uncompressedSizeBytes) /
             (1024 * 1024)
           ).toFixed(2);
           const hasPartialResume = isEnglishSqliteCard && !isInstalled && englishStatus.partialBytes > 0;
@@ -784,6 +993,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                         ? isInstalled
                           ? `${yoUncompressedMb} MB offline`
                           : `${yoCompressedMb} MB download · ${yoUncompressedMb} MB offline`
+                        : isArabicSqliteCard
+                        ? isInstalled
+                          ? `${arUncompressedMb} MB offline`
+                          : `${arCompressedMb} MB download · ${arUncompressedMb} MB offline`
                         : `${kbSize} KB (${stat.actualSizeMb.toFixed(2)} MB)`}
                     </div>
                     <div
@@ -838,6 +1051,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                               ? `Install (${haCompressedMb} MB)`
                               : isYorubaSqliteCard
                               ? `Install (${yoCompressedMb} MB)`
+                              : isArabicSqliteCard
+                              ? `Install (${arCompressedMb} MB)`
                               : copy.library.installPack}
                         </span>
                       </>
@@ -872,6 +1087,18 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => void yorubaPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isArabicSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void arabicPackService.cancelInstall()}
                       className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
                       title="Cancel download"
                     >
@@ -1007,6 +1234,48 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleInstallOrResumeYoruba()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Arabic SQLite Download / Extraction Progress & Error Strip */}
+              {isArabicSqliteCard && (isDownloading || arabicActionError || arabicStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{arabicProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {arabicProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, arabicProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(arabicProgress.processedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                        {(arabicProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(arabicActionError || arabicStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{arabicActionError || arabicStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeArabic()}
                         className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                       >
                         Retry
@@ -1417,6 +1686,161 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                           <div>Exact: {yorubaBenchmarkReport.exactHeadwordMs} ms | Prefix: {yorubaBenchmarkReport.prefixQueryMs} ms</div>
                           <div>FTS5: {yorubaBenchmarkReport.ftsDefinitionMs} ms | Normalized: {yorubaBenchmarkReport.normalizedQueryMs} ms</div>
                           <div>Entries verified: {yorubaBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isArabicSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            Arabic Schema v{ARABIC_PACK_MANIFEST.schemaVersion} Open-Source Pack ({ARABIC_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {ARABIC_PACK_MANIFEST.attribution.license} · Pack v{ARABIC_PACK_MANIFEST.packVersion} ·{' '}
+                            {(arabicLiveStats?.distinctHeadwords ?? ARABIC_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(
+                              (arabicLiveStats?.arabicMonolingualCount ??
+                                ARABIC_PACK_MANIFEST.arabicMonolingualCount ??
+                                0) +
+                              (arabicLiveStats?.bilingualExplanationCount ??
+                                ARABIC_PACK_MANIFEST.bilingualExplanationCount ??
+                                0)
+                            ).toLocaleString()}{' '}
+                            Arabic explanations ·{' '}
+                            {(
+                              arabicLiveStats?.englishGlossOnlyCount ??
+                              ARABIC_PACK_MANIFEST.englishGlossOnlyCount ??
+                              0
+                            ).toLocaleString()}{' '}
+                            EN gloss only
+                          </div>
+                        </div>
+                        {arabicStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(arabicStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {ARABIC_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(ARABIC_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(ARABIC_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {arabicStatus.extendedInstalled
+                              ? `Installed — ${(arabicLiveStats?.totalSenses ?? ARABIC_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, ${(arabicLiveStats?.distinctRoots || ARABIC_PACK_MANIFEST.distinctRoots).toLocaleString()} Semitic roots, Tatoeba usage examples & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for vocalized/unvocalized Arabic search, inflections & English reverse lookup.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!arabicStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isArabicExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallArabicExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isArabicExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          ARABIC_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyArabicExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isArabicExtendedBusy}
+                                    onClick={() => void handleRemoveArabicExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyArabic()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningArabicBenchmark}
+                              onClick={() => void handleRunArabicBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningArabicBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'ar', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({arabicLiveStats?.conflictCount ?? ARABIC_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveArabic()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {arabicVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {arabicVerifyMsg}
+                        </div>
+                      )}
+
+                      {arabicBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact Vocalized: {arabicBenchmarkReport.exactVocalizedMs} ms | Unvocalized: {arabicBenchmarkReport.unvocalizedNormMs} ms</div>
+                          <div>Root Query: {arabicBenchmarkReport.rootQueryMs} ms | EN Reverse: {arabicBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {arabicBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
                         </div>
                       )}
                     </div>

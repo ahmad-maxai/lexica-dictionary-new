@@ -296,7 +296,7 @@ export class ArabicSqliteRepository {
 
   public isPackActive(): boolean {
     if (!isArabicSqliteIntegrationEnabled()) return false;
-    if (this.injectedExecutor || this.executor.isOpen()) return true;
+    if (this.injectedExecutor?.isOpen() || this.executor.isOpen()) return true;
     const status = arabicPackService.getCachedStatus();
     return Boolean(status.installed && status.dbPath);
   }
