@@ -30,6 +30,13 @@ import {
   type ArabicBenchmarkReport,
   type ArabicInstalledStats,
 } from '../services/arabicSqliteRepository';
+import { FRENCH_PACK_MANIFEST, isFrenchSqliteIntegrationEnabled } from '../config/frenchDictionaryConfig';
+import { frenchPackService, type FrenchPackStatus } from '../services/frenchPackService';
+import {
+  frenchSqliteRepo,
+  type FrenchBenchmarkReport,
+  type FrenchInstalledStats,
+} from '../services/frenchSqliteRepository';
 import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
 import {
   getUiCopy,
@@ -121,8 +128,21 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [isRunningArabicBenchmark, setIsRunningArabicBenchmark] = useState(false);
   const [isArabicExtendedBusy, setIsArabicExtendedBusy] = useState(false);
 
+  const [frenchStatus, setFrenchStatus] = useState<FrenchPackStatus>(() =>
+    frenchPackService.getCachedStatus()
+  );
+  const [frenchProgress, setFrenchProgress] = useState<PackInstallProgress>(() =>
+    frenchPackService.getCachedProgress()
+  );
+  const [frenchLiveStats, setFrenchLiveStats] = useState<FrenchInstalledStats | null>(null);
+  const [frenchActionError, setFrenchActionError] = useState<string | null>(null);
+  const [frenchVerifyMsg, setFrenchVerifyMsg] = useState<string | null>(null);
+  const [frenchBenchmarkReport, setFrenchBenchmarkReport] = useState<FrenchBenchmarkReport | null>(null);
+  const [isRunningFrenchBenchmark, setIsRunningFrenchBenchmark] = useState(false);
+  const [isFrenchExtendedBusy, setIsFrenchExtendedBusy] = useState(false);
+
   const [attributionModalState, setAttributionModalState] = useState<{
-    lang: 'ha' | 'yo' | 'ar';
+    lang: 'ha' | 'yo' | 'ar' | 'fr';
     tab: 'sources' | 'conflicts';
   } | null>(null);
 
@@ -142,10 +162,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     const unsubProgressYo = yorubaPackService.subscribeProgress(setYorubaProgress);
     const unsubStatusAr = arabicPackService.subscribeStatus(setArabicStatus);
     const unsubProgressAr = arabicPackService.subscribeProgress(setArabicProgress);
+    const unsubStatusFr = frenchPackService.subscribeStatus(setFrenchStatus);
+    const unsubProgressFr = frenchPackService.subscribeProgress(setFrenchProgress);
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
     void arabicPackService.refreshStatus();
+    void frenchPackService.refreshStatus();
     return () => {
       unsubStatusEn();
       unsubProgressEn();
@@ -155,6 +178,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       unsubProgressYo();
       unsubStatusAr();
       unsubProgressAr();
+      unsubStatusFr();
+      unsubProgressFr();
     };
   }, []);
 
@@ -196,6 +221,25 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     };
   }, [arabicStatus.installed, arabicStatus.extendedInstalled, arabicStatus.dbPath]);
 
+  useEffect(() => {
+    if (!frenchStatus.installed || !frenchSqliteRepo.isPackActive()) {
+      setFrenchLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    frenchSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setFrenchLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setFrenchLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [frenchStatus.installed, frenchStatus.extendedInstalled, frenchStatus.dbPath]);
+
   const copy = getUiCopy(interfaceLang);
   const content = getContentCopy(interfaceLang);
 
@@ -204,11 +248,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const sqliteHaEnabled = isHausaSqliteIntegrationEnabled();
   const sqliteYoEnabled = isYorubaSqliteIntegrationEnabled();
   const sqliteArEnabled = isArabicSqliteIntegrationEnabled();
+  const sqliteFrEnabled = isFrenchSqliteIntegrationEnabled();
   const isNativeAndroid = englishPackService.isNativeAndroid();
   const useSqliteEnglishCard = sqliteEnEnabled && (isNativeAndroid || englishStatus.installed);
   const useSqliteHausaCard = sqliteHaEnabled && (isNativeAndroid || hausaStatus.installed);
   const useSqliteYorubaCard = sqliteYoEnabled && (isNativeAndroid || yorubaStatus.installed);
   const useSqliteArabicCard = sqliteArEnabled && (isNativeAndroid || arabicStatus.installed);
+  const useSqliteFrenchCard = sqliteFrEnabled && (isNativeAndroid || frenchStatus.installed);
 
   const totalInstalledBytes = Object.values(liveStats).reduce((sum, stat) => {
     if (stat.code === 'en' && useSqliteEnglishCard) {
@@ -235,6 +281,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (arabicStatus.extendedInstalled ? arabicStatus.extendedDbSizeBytes || 0 : 0)
         : sum;
     }
+    if (stat.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed
+        ? sum +
+            (frenchStatus.dbSizeBytes || FRENCH_PACK_MANIFEST.uncompressedSizeBytes) +
+            (frenchStatus.extendedInstalled ? frenchStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
     return stat.isInstalled ? sum + stat.actualSizeBytes : sum;
   }, 0);
   const totalInstalledMb = totalInstalledBytes / (1024 * 1024);
@@ -251,6 +304,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
     if (s.code === 'ar' && useSqliteArabicCard) {
       return arabicStatus.installed;
+    }
+    if (s.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed;
     }
     return s.isInstalled;
   }).length;
@@ -274,6 +330,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     if (s.code === 'ar' && useSqliteArabicCard) {
       return arabicStatus.installed
         ? sum + (arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed
+        ? sum + (frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries)
         : sum;
     }
     return sum + s.loadedEntriesCount;
@@ -646,6 +707,112 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
   };
 
+  const handleInstallOrResumeFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setDownloadingCode('fr');
+    try {
+      await frenchPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setFrenchActionError(
+          err instanceof Error ? err.message : 'Unable to install offline French SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setFrenchBenchmarkReport(null);
+    setFrenchLiveStats(null);
+    setDownloadingCode('fr');
+    try {
+      await frenchPackService.removePack();
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Unable to remove French pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    try {
+      const verified = await frenchPackService.verifyInstalledPack();
+      const live = frenchSqliteRepo.isPackActive() ? await frenchSqliteRepo.getInstalledStats() : null;
+      if (live) setFrenchLiveStats(live);
+      setFrenchVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || FRENCH_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunFrenchBenchmark = async () => {
+    setFrenchActionError(null);
+    setIsRunningFrenchBenchmark(true);
+    try {
+      const report = await frenchSqliteRepo.runBenchmark();
+      setFrenchBenchmarkReport(report);
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningFrenchBenchmark(false);
+    }
+  };
+
+  const handleInstallFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setIsFrenchExtendedBusy(true);
+    try {
+      await frenchPackService.installExtendedPack();
+      setFrenchVerifyMsg(
+        'French Extended Companion Pack installed (conjugation tables, multi-sense definitions, Tatoeba examples, etymology & conflict reviews ready).'
+      );
+    } catch (err) {
+      setFrenchActionError(
+        err instanceof Error ? err.message : 'Unable to install French Extended pack.'
+      );
+    } finally {
+      setIsFrenchExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setIsFrenchExtendedBusy(true);
+    try {
+      await frenchPackService.removeExtendedPack();
+      setFrenchVerifyMsg('French Extended Companion Pack removed. French Core pack remains active.');
+    } catch (err) {
+      setFrenchActionError(
+        err instanceof Error ? err.message : 'Unable to remove French Extended pack.'
+      );
+    } finally {
+      setIsFrenchExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    try {
+      await frenchPackService.verifyExtendedPack();
+      setFrenchVerifyMsg('French Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
   const handleExportBackup = async () => {
     setBackupErrorMsg(null);
     setBackupStatusMsg(null);
@@ -757,6 +924,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       }
       return;
     }
+    if (code === 'fr' && useSqliteFrenchCard) {
+      if (frenchStatus.installed) {
+        void handleRemoveFrench();
+      } else {
+        void handleInstallOrResumeFrench();
+      }
+      return;
+    }
     setDownloadingCode(code);
     setTimeout(() => {
       onTogglePack(code);
@@ -799,6 +974,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const isHausaSqliteCard = lang.code === 'ha' && useSqliteHausaCard;
           const isYorubaSqliteCard = lang.code === 'yo' && useSqliteYorubaCard;
           const isArabicSqliteCard = lang.code === 'ar' && useSqliteArabicCard;
+          const isFrenchSqliteCard = lang.code === 'fr' && useSqliteFrenchCard;
           const pack = installedPacks[lang.code] || {
             code: lang.code,
             installed: stat.isInstalled,
@@ -813,6 +989,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? yorubaStatus.installed
             : isArabicSqliteCard
             ? arabicStatus.installed
+            : isFrenchSqliteCard
+            ? frenchStatus.installed
             : stat.isInstalled;
           const displayVersion = isEnglishSqliteCard
             ? englishStatus.datasetVersion || ENGLISH_PACK_MANIFEST.packVersion
@@ -822,6 +1000,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? yorubaStatus.datasetVersion || YORUBA_PACK_MANIFEST.packVersion
             : isArabicSqliteCard
             ? arabicStatus.datasetVersion || ARABIC_PACK_MANIFEST.packVersion
+            : isFrenchSqliteCard
+            ? frenchStatus.datasetVersion || FRENCH_PACK_MANIFEST.packVersion
             : pack.version;
           const isEnglishCoreLayer =
             isEnglishSqliteCard &&
@@ -833,6 +1013,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const arabicManifestBilingualLinks =
             (ARABIC_PACK_MANIFEST.bilingualExplanationCount || 0) +
             (ARABIC_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const frenchManifestBilingualLinks =
+            (FRENCH_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (FRENCH_PACK_MANIFEST.englishGlossOnlyCount || 0);
           const displayEntries = isEnglishSqliteCard
             ? isInstalled
               ? englishStatus.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries
@@ -849,6 +1032,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled
               ? arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries
               : ARABIC_PACK_MANIFEST.acceptedEntries
+            : isFrenchSqliteCard
+            ? isInstalled
+              ? frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries
+              : FRENCH_PACK_MANIFEST.acceptedEntries
             : stat.loadedEntriesCount;
           const displaySenses = isEnglishSqliteCard
             ? isEnglishCoreLayer
@@ -882,6 +1069,16 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     ARABIC_PACK_MANIFEST.corePrimarySenses ||
                     ARABIC_PACK_MANIFEST.acceptedEntries)
               : ARABIC_PACK_MANIFEST.corePrimarySenses || ARABIC_PACK_MANIFEST.acceptedEntries
+            : isFrenchSqliteCard
+            ? isInstalled
+              ? frenchLiveStats?.totalSenses ??
+                (frenchStatus.extendedInstalled
+                  ? frenchStatus.totalSenses || FRENCH_PACK_MANIFEST.totalSenses
+                  : frenchStatus.corePrimarySenses ||
+                    frenchStatus.totalSenses ||
+                    FRENCH_PACK_MANIFEST.corePrimarySenses ||
+                    FRENCH_PACK_MANIFEST.acceptedEntries)
+              : FRENCH_PACK_MANIFEST.corePrimarySenses || FRENCH_PACK_MANIFEST.acceptedEntries
             : stat.sensesCount;
           const displayTranslationLinks = isYorubaSqliteCard
             ? isInstalled
@@ -891,6 +1088,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled && arabicLiveStats
               ? arabicLiveStats.bilingualExplanationCount + arabicLiveStats.englishGlossOnlyCount
               : arabicManifestBilingualLinks
+            : isFrenchSqliteCard
+            ? isInstalled && frenchLiveStats
+              ? frenchLiveStats.bilingualExplanationCount + frenchLiveStats.englishGlossOnlyCount
+              : frenchManifestBilingualLinks
             : stat.translationRelationshipsCount;
 
           const isExpanded = expandedLang === lang.code;
@@ -899,7 +1100,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isEnglishSqliteCard && englishStatus.inProgress) ||
             (isHausaSqliteCard && hausaStatus.inProgress) ||
             (isYorubaSqliteCard && yorubaStatus.inProgress) ||
-            (isArabicSqliteCard && arabicStatus.inProgress);
+            (isArabicSqliteCard && arabicStatus.inProgress) ||
+            (isFrenchSqliteCard && frenchStatus.inProgress);
           const kbSize = Math.round(stat.actualSizeBytes / 1024);
           const enCompressedMb = (ENGLISH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
           const enUncompressedMb = (
@@ -927,6 +1129,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isInstalled && arabicStatus.dbSizeBytes
               ? arabicStatus.dbSizeBytes
               : ARABIC_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const frCompressedMb = (FRENCH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const frUncompressedMb = (
+            (isInstalled && frenchStatus.dbSizeBytes
+              ? frenchStatus.dbSizeBytes
+              : FRENCH_PACK_MANIFEST.uncompressedSizeBytes) /
             (1024 * 1024)
           ).toFixed(2);
           const hasPartialResume = isEnglishSqliteCard && !isInstalled && englishStatus.partialBytes > 0;
@@ -997,6 +1206,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                         ? isInstalled
                           ? `${arUncompressedMb} MB offline`
                           : `${arCompressedMb} MB download · ${arUncompressedMb} MB offline`
+                        : isFrenchSqliteCard
+                        ? isInstalled
+                          ? `${frUncompressedMb} MB offline`
+                          : `${frCompressedMb} MB download · ${frUncompressedMb} MB offline`
                         : `${kbSize} KB (${stat.actualSizeMb.toFixed(2)} MB)`}
                     </div>
                     <div
@@ -1053,6 +1266,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                               ? `Install (${yoCompressedMb} MB)`
                               : isArabicSqliteCard
                               ? `Install (${arCompressedMb} MB)`
+                              : isFrenchSqliteCard
+                              ? `Install (${frCompressedMb} MB)`
                               : copy.library.installPack}
                         </span>
                       </>
@@ -1099,6 +1314,18 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => void arabicPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isFrenchSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void frenchPackService.cancelInstall()}
                       className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
                       title="Cancel download"
                     >
@@ -1276,6 +1503,48 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleInstallOrResumeArabic()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* French SQLite Download / Extraction Progress & Error Strip */}
+              {isFrenchSqliteCard && (isDownloading || frenchActionError || frenchStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{frenchProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {frenchProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, frenchProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(frenchProgress.processedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                        {(frenchProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(frenchActionError || frenchStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{frenchActionError || frenchStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeFrench()}
                         className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                       >
                         Retry
@@ -1841,6 +2110,161 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                           <div>Exact Vocalized: {arabicBenchmarkReport.exactVocalizedMs} ms | Unvocalized: {arabicBenchmarkReport.unvocalizedNormMs} ms</div>
                           <div>Root Query: {arabicBenchmarkReport.rootQueryMs} ms | EN Reverse: {arabicBenchmarkReport.englishReverseMs} ms</div>
                           <div>Entries verified: {arabicBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isFrenchSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            French Schema v{FRENCH_PACK_MANIFEST.schemaVersion} Open-Source Pack ({FRENCH_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {FRENCH_PACK_MANIFEST.attribution.license} · Pack v{FRENCH_PACK_MANIFEST.packVersion} ·{' '}
+                            {(frenchLiveStats?.distinctHeadwords ?? FRENCH_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(
+                              (frenchLiveStats?.frenchMonolingualCount ??
+                                FRENCH_PACK_MANIFEST.frenchMonolingualCount ??
+                                0) +
+                              (frenchLiveStats?.bilingualExplanationCount ??
+                                FRENCH_PACK_MANIFEST.bilingualExplanationCount ??
+                                0)
+                            ).toLocaleString()}{' '}
+                            French explanations ·{' '}
+                            {(
+                              frenchLiveStats?.englishGlossOnlyCount ??
+                              FRENCH_PACK_MANIFEST.englishGlossOnlyCount ??
+                              0
+                            ).toLocaleString()}{' '}
+                            EN gloss only
+                          </div>
+                        </div>
+                        {frenchStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(frenchStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {FRENCH_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(FRENCH_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(FRENCH_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {frenchStatus.extendedInstalled
+                              ? `Installed — ${(frenchLiveStats?.totalSenses ?? FRENCH_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, conjugation tables, Tatoeba usage examples, etymologies & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for accented/flexible French search, inflections, conjugations & English reverse lookup.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!frenchStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isFrenchExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallFrenchExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isFrenchExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          FRENCH_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyFrenchExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isFrenchExtendedBusy}
+                                    onClick={() => void handleRemoveFrenchExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyFrench()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningFrenchBenchmark}
+                              onClick={() => void handleRunFrenchBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningFrenchBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'fr', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({frenchLiveStats?.conflictCount ?? FRENCH_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveFrench()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {frenchVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {frenchVerifyMsg}
+                        </div>
+                      )}
+
+                      {frenchBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact Accented: {frenchBenchmarkReport.exactAccentedMs} ms | Flexible: {frenchBenchmarkReport.flexibleNormalizedMs} ms</div>
+                          <div>Inflection/Conj: {frenchBenchmarkReport.inflectionConjugationMs} ms | EN Reverse: {frenchBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {frenchBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
                         </div>
                       )}
                     </div>

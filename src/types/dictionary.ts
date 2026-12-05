@@ -70,11 +70,13 @@ export interface WordSense {
   definitionHa?: string | null;
   definitionYo?: string | null;
   definitionAr?: string | null;
+  definitionFr?: string | null;
   definitionEn?: string | null;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
     | 'arabic_monolingual_definition'
+    | 'french_monolingual'
     | 'english_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
@@ -144,6 +146,7 @@ export interface ConflictSourceVersion {
   definitionHa?: string | null;
   definitionYo?: string | null;
   definitionAr?: string | null;
+  definitionFr?: string | null;
   definitionEn?: string | null;
   definitionType: string;
   verificationStatus: string;
@@ -167,6 +170,7 @@ export interface WordEntry {
   audioPhoneticText?: string | null;
   partOfSpeech: string;
   genderOrClass?: string | null; // e.g. "masculine", "feminine", "noun class"
+  verbGroup?: string | null; // e.g. "1er groupe", "2e groupe", "3e groupe"
   dialect?: string | null;
   register?: string | null;
   etymology?: string | null;
@@ -176,11 +180,13 @@ export interface WordEntry {
   definitionHa?: string | null;
   definitionYo?: string | null;
   definitionAr?: string | null;
+  definitionFr?: string | null;
   definitionEn: string;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
     | 'arabic_monolingual_definition'
+    | 'french_monolingual'
     | 'english_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
@@ -192,7 +198,9 @@ export interface WordEntry {
   senses?: WordSense[];
   /** Inflected and morphological variants */
   morphologicalForms?: MorphologicalForm[];
+  conjugations?: MorphologicalForm[];
   relatedWords?: string[];
+  derivedWords?: string[];
   translations: Partial<Record<LanguageCode, TranslationEquivalent[]>>;
   examples: ExampleSentence[];
   synonyms: string[];
@@ -246,7 +254,7 @@ export interface StandardSearchResponse {
   hasMore?: boolean;
   offset?: number;
   limit?: number;
-  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'starter-corpus' | 'web-preview-fallback';
+  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'sqlite-fr' | 'starter-corpus' | 'web-preview-fallback';
 }
 
 export interface MultilingualSenseMatch {

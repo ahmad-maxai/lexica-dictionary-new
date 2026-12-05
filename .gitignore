@@ -15,3 +15,5 @@ android/local.properties
 public/lexica-debug.apk
 lexica_arabic_core.db
 lexica_arabic_extended.db
+lexica_french_core.db
+lexica_french_extended.db

@@ -107,6 +107,28 @@ export class TextNormalization {
   }
 
   /**
+   * Normalizes French orthography for flexible lookup:
+   * - folded: lowercase, NFC, expands œ->oe / æ->ae / ß->ss, normalizes curly apostrophes -> straight apostrophe, strips accents
+   * - compact: additionally strips apostrophes, hyphens, and spaces (e.g. aujourd'hui -> aujourdhui)
+   */
+  public static normalizeFrench(text: string): { exactLower: string; folded: string; compact: string } {
+    if (!text) return { exactLower: '', folded: '', compact: '' };
+    const exactLower = text.normalize('NFC').toLowerCase().trim();
+    const folded = exactLower
+      .replace(/œ/g, 'oe')
+      .replace(/æ/g, 'ae')
+      .replace(/ß/g, 'ss')
+      .replace(/[’'‘ʼ`]/g, "'")
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .normalize('NFC')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const compact = folded.replace(/['\-\s]/g, '');
+    return { exactLower, folded, compact };
+  }
+
+  /**
    * Checks whether a candidate string contains query as a whole word (boundary-safe).
    */
   public static containsWholeWord(text: string | null | undefined, query: string): boolean {
@@ -116,3 +138,4 @@ export class TextNormalization {
     return regex.test(text);
   }
 }
+
