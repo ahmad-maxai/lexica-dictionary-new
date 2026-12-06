@@ -1,0 +1,90 @@
+{
+  "packId": "fr-lexica-schema-v4",
+  "datasetVersion": "2026.12-french-schema-v4-v0.7.0",
+  "schemaVersion": 4,
+  "integrityCheckCore": "ok",
+  "integrityCheckExtended": "ok",
+  "acceptedEntries": 151421,
+  "distinctHeadwords": 135654,
+  "distinctNormalizedLemmas": 133548,
+  "totalSenses": 403747,
+  "totalWordForms": 857203,
+  "definitionTypeBreakdown": {
+    "english_gloss": 45668,
+    "bilingual_explanation": 86185,
+    "french_monolingual": 19568
+  },
+  "primarySourceBreakdown": {
+    "kaikki-en-wikt-fr": 16397,
+    "frwiktionary": 105250,
+    "omw-fra": 28796,
+    "wikidata-q150": 978
+  },
+  "genderBreakdown": {
+    "masculine": 29475,
+    "masculine/feminine": 10970,
+    "feminine": 20436,
+    "invariable": 324,
+    "neuter": 33
+  },
+  "verbGroupBreakdown": {
+    "1er groupe": 24180,
+    "2e groupe": 938,
+    "3e groupe": 1054,
+    "defective": 8
+  },
+  "dialectBreakdown": {
+    "Standard French": 148180,
+    "Québec": 835,
+    "France": 609,
+    "Canada": 598,
+    "Louisiana French": 441,
+    "Belgian French": 345,
+    "Swiss French": 261,
+    "African French": 84,
+    "Acadian French": 37,
+    "Haitian French": 14,
+    "France (Paris)": 12,
+    "Maghreb": 5
+  },
+  "entriesWithExamples": 99309,
+  "entriesWithIpa": 113785,
+  "entriesWithAudio": 85502,
+  "entriesWithEtymology": 105502,
+  "conflictCount": 25746,
+  "ftsVerification": {
+    "match_cafe": 10,
+    "match_en_book": 10
+  },
+  "pipelineStats": {
+    "enwikt_raw_records": 404127,
+    "enwikt_accepted_lemmas": 103224,
+    "enwikt_form_of_records": 300563,
+    "enwikt_rejected_invalid_hw": 234,
+    "enwikt_skipped_nogloss": 106,
+    "frwikt_raw_records": 2112394,
+    "frwikt_matched_lemmas": 91160,
+    "frwikt_form_of_records": 1547877,
+    "attached_inflected_forms_direct": 86393,
+    "frwikt_skipped_name_or_long": 138174,
+    "frwikt_skipped_low_richness": 79255,
+    "frwikt_rejected_invalid_hw": 360,
+    "frwikt_skipped_nogloss": 426,
+    "frwikt_supplement_lemmas": 20000,
+    "wikidata_raw_records": 12878,
+    "wikidata_accepted_senses": 12877,
+    "omw_raw_rows": 102647,
+    "omw_accepted_senses": 97493,
+    "attached_inflected_forms": 156156
+  },
+  "coreSha256": "1d86ffe5ded4b0d780723fc11ad0e81aa3b1f04bd2ef1c38b55d09e91916eb51",
+  "coreGzSha256": "664946f85c079aef9227515abaabb106048a5cc76b3a2db95a1f103304611c96",
+  "extSha256": "99d76f0cd2ff56f4571d610a390a57bd25e410dda9bfb49cf15ad498e28792fd",
+  "extGzSha256": "971228e8447218f7f82b61d6e4ad326cf529a7413b2f609b76f0b39699aed604",
+  "coreSizeBytes": 164405248,
+  "coreGzSizeBytes": 48344705,
+  "extSizeBytes": 403832832,
+  "extGzSizeBytes": 62777081,
+  "buildRuntimeSeconds": 326.34,
+  "peakBuilderRssKiB": 1757396
+}

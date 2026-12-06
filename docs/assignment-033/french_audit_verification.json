@@ -1,0 +1,34 @@
+{
+  "status": "PASS",
+  "coreSizeBytes": 164405248,
+  "coreSha256": "1d86ffe5ded4b0d780723fc11ad0e81aa3b1f04bd2ef1c38b55d09e91916eb51",
+  "extSizeBytes": 403832832,
+  "extSha256": "99d76f0cd2ff56f4571d610a390a57bd25e410dda9bfb49cf15ad498e28792fd",
+  "entries": 151421,
+  "distinctHeadwords": 135654,
+  "distinctNormalizedLemmas": 133548,
+  "totalWordForms": 857203,
+  "totalSenses": 403747,
+  "withGender": 61238,
+  "withVerbGroup": 26180,
+  "withIpa": 113785,
+  "sensesWithExamples": 149867,
+  "conflictCount": 25746,
+  "definitionTypes": {
+    "bilingual_explanation": 86185,
+    "english_gloss": 45668,
+    "french_monolingual": 19568
+  },
+  "nonNfcViolations": 0,
+  "checksPassed": [
+    "exact_cafe",
+    "accent_insensitive_ete",
+    "ligature_coeur",
+    "apostrophe_aujourdhui",
+    "plural_chevaux",
+    "fem_belles",
+    "conj_suis",
+    "conj_mangeons",
+    "en_reverse_book"
+  ]
+}

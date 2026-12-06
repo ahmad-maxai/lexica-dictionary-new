@@ -1,0 +1,63 @@
+{
+  "packId": "ar-lexica-schema-v4",
+  "datasetVersion": "2026.11-arabic-schema-v4-v0.6.0",
+  "schemaVersion": 4,
+  "integrityCheckCore": "ok",
+  "integrityCheckExtended": "ok",
+  "acceptedEntries": 60060,
+  "distinctHeadwords": 55954,
+  "totalSenses": 127456,
+  "totalWordForms": 725247,
+  "definitionTypeBreakdown": {
+    "english_gloss": 41121,
+    "arabic_monolingual_definition": 15384,
+    "bilingual_explanation": 3555
+  },
+  "primarySourceBreakdown": {
+    "kaikki-en-wikt-ar": 24116,
+    "arwiktionary": 9187,
+    "wikidata-q13955": 10104,
+    "omw-arb": 16653
+  },
+  "dialectBreakdown": {
+    "Modern Standard Arabic (MSA)": 58745,
+    "Classical Arabic": 1172,
+    "Levantine Arabic": 22,
+    "Egyptian Arabic": 73,
+    "Qur'anic Arabic": 1,
+    "Iraqi Arabic": 19,
+    "Maghrebi Arabic": 28
+  },
+  "entriesWithExamples": 18120,
+  "entriesWithIpa": 18261,
+  "entriesWithVerifiedRoots": 45775,
+  "conflictCount": 4221,
+  "ftsVerification": {
+    "match_kitab": 10,
+    "match_book": 10
+  },
+  "pipelineStats": {
+    "arwikt_raw_pages": 341311,
+    "arwikt_rejected_no_def": 332115,
+    "arwikt_accepted_entries": 9196,
+    "kaikki_raw_records": 233417,
+    "kaikki_skipped_nogloss": 28180,
+    "kaikki_accepted_lemmas": 28452,
+    "kaikki_rejected_invalid_hw": 104,
+    "wikidata_raw_records": 22326,
+    "wikidata_accepted_senses": 21856,
+    "omw_raw_rows": 54966,
+    "omw_accepted_senses": 37318,
+    "attached_inflected_forms": 356535
+  },
+  "coreSha256": "071c5792833193ae8b29c24a3de4f65da70d1c6f3e971d5a9f732063ac5653d4",
+  "coreGzSha256": "cf22d7461f606ca2b134099a50b4409f9b0a9305ed651cfb302e74a2a41ac95b",
+  "extSha256": "1ad036020985cf0de75676857a3a98f0ad0e9cb088df95c77473234a7bf02e35",
+  "extGzSha256": "01a26c68d7be3ae6871f484f434ea1450410d8a53caf7795f31e136ebc7026eb",
+  "coreSizeBytes": 106500096,
+  "coreGzSizeBytes": 30700501,
+  "extSizeBytes": 44883968,
+  "extGzSizeBytes": 10418793,
+  "buildRuntimeSeconds": 163.44,
+  "peakBuilderRssKiB": 542424
+}

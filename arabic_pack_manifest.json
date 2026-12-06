@@ -1,0 +1,160 @@
+{
+  "packId": "ar-lexica-schema-v4",
+  "targetLanguage": "ar",
+  "format": "sqlite-gzip",
+  "packLayer": "core",
+  "schemaVersion": 4,
+  "packVersion": "0.8.0-ar-core",
+  "datasetVersion": "2026.12-arabic-schema-v4-v0.8.0",
+  "releaseTag": "prototype-ar-core-v0.8.0",
+  "downloadUrl": "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-ar-core-v0.8.0/lexica_arabic_core.db.gz",
+  "compressedSizeBytes": 22297487,
+  "compressedSha256": "28aa2dbb284785268336f2c7b3525991e31f0f8bc3f01a19a25ec2cec3a1cc6c",
+  "uncompressedSizeBytes": 80490496,
+  "uncompressedSha256": "a022e80cd337c06156a801dec374b94f9fe710dfd1ad24698c63552608dbe525",
+  "acceptedEntries": 86104,
+  "distinctHeadwords": 81878,
+  "distinctNormalizedLemmas": 42497,
+  "corePrimarySenses": 86104,
+  "totalSenses": 153974,
+  "totalWordForms": 365492,
+  "distinctRoots": 7303,
+  "arabicMonolingualCount": 15384,
+  "bilingualExplanationCount": 3555,
+  "englishGlossOnlyCount": 67165,
+  "machineTranslatedCount": 0,
+  "conflictCount": 4221,
+  "extendedCompanion": {
+    "packId": "ar-lexica-schema-v4-extended",
+    "packLayer": "extended",
+    "schemaVersion": 4,
+    "packVersion": "0.8.0-ar-extended",
+    "optional": true,
+    "autoDownload": false,
+    "compressedSizeBytes": 21703401,
+    "compressedSha256": "73df3e33f675cd0c183999b38cd58a90b5bcb9ac6c4ca5d08a813532daca75ab",
+    "uncompressedSizeBytes": 84422656,
+    "uncompressedSha256": "4706583a23f5da66c868295808490216eba466360273c683d97002a888fb213e",
+    "downloadUrl": "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-ar-core-v0.8.0/lexica_arabic_extended.db.gz"
+  },
+  "attribution": {
+    "sourceName": "Arabic Wiktionary, Kaikki Wiktionary, Wikidata Lexemes, Lane's Lexicon, Wikisource Classical, CAMeL Lab, OMW Arabic v2 & Tatoeba",
+    "license": "CC BY-SA 4.0 & GFDL; CC BY-SA 3.0 US; CC BY 2.0 FR; MIT; CC0 1.0; WordNet 3.0",
+    "attributionText": "Genuine open-licensed Arabic lexicography compiled from ar.wiktionary.org & ar.wikisource.org (CC BY-SA 4.0 & GFDL), Kaikki.org Arabic & Dialects (CC BY-SA 4.0 & GFDL), Wikidata Lexemes Q13955+ (CC0 1.0), Lane's Arabic-English Lexicon via Perseus/Alpheios (CC BY-SA 3.0 US), CAMeL Lab camel_morph & Gahwa (MIT), Open Multilingual WordNet Arabic v2 + Princeton WordNet 3.0 (CC BY-SA 3.0; WordNet 3.0), and Tatoeba Project (CC BY 2.0 FR).",
+    "sourceUrl": "https://ar.wiktionary.org/",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/"
+  },
+  "sourceAttributions": [
+    {
+      "id": 1,
+      "code": "arwiktionary",
+      "sourceName": "Arabic Wiktionary (ar.wiktionary.org)",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "attributionText": "Copyright Wikimedia Contributors (ar.wiktionary.org). Genuine native Arabic monolingual definitions, roots, patterns, examples, and verb inflections.",
+      "sourceUrl": "https://dumps.wikimedia.org/arwiktionary/latest/",
+      "datasetVersion": "2026-12-01",
+      "entriesIncludedCount": 9187
+    },
+    {
+      "id": 2,
+      "code": "kaikki-en-wikt-ar",
+      "sourceName": "English Wiktionary Arabic via Kaikki.org",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "attributionText": "Copyright Wikimedia Contributors & Tatu Ylönen (Kaikki.org / Wiktextract). Licensed under CC BY-SA 4.0 & GFDL.",
+      "sourceUrl": "https://kaikki.org/dictionary/Arabic/index.html",
+      "datasetVersion": "2026-11-30",
+      "entriesIncludedCount": 50160
+    },
+    {
+      "id": 3,
+      "code": "wikidata-q13955",
+      "sourceName": "Wikidata Lexemes (Arabic Q13955 & Arabic Varieties)",
+      "license": "CC0 1.0",
+      "attributionText": "Public domain structured Arabic lexeme, sense, P5137 concept, and P5920 root data from Wikidata contributors (CC0 1.0).",
+      "sourceUrl": "https://www.wikidata.org/",
+      "datasetVersion": "2026-12-01",
+      "entriesIncludedCount": 10104
+    },
+    {
+      "id": 4,
+      "code": "omw-arb",
+      "sourceName": "Open Multilingual WordNet Arabic v2 (with Princeton WN 3.0 Glosses)",
+      "license": "CC BY-SA 3.0; WordNet 3.0",
+      "attributionText": "Arabic WordNet v2 (Abouenour, Bouzoubaa, Rosso 2015; Alkhalifa, Elkateb 2007, CC BY-SA 3.0) linked with Princeton WordNet 3.0 glosses.",
+      "sourceUrl": "https://github.com/omwn/omw-data/tree/main/wns/arb",
+      "datasetVersion": "2015-v2 / PWN-3.0",
+      "entriesIncludedCount": 16653
+    },
+    {
+      "id": 5,
+      "code": "tatoeba-ara",
+      "sourceName": "Tatoeba Arabic Sentence Corpus",
+      "license": "CC BY 2.0 FR",
+      "attributionText": "Arabic usage sentences and English translations contributed by Tatoeba Project contributors (CC BY 2.0 FR).",
+      "sourceUrl": "https://tatoeba.org/",
+      "datasetVersion": "2026-12-01",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 6,
+      "code": "lane-lexicon",
+      "sourceName": "Lane's Arabic-English Lexicon (Alpheios / Perseus Digital Library)",
+      "license": "CC BY-SA 3.0 US",
+      "attributionText": "Edward William Lane's An Arabic-English Lexicon, TEI XML edition by Perseus Digital Library & The Alpheios Project (CC BY-SA 3.0 US).",
+      "sourceUrl": "https://github.com/alpheios-project/lan",
+      "datasetVersion": "Alpheios-TEI",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 7,
+      "code": "arwikisource-classical",
+      "sourceName": "Arabic Wikisource Classical Lexicons (Mukhtar al-Sihah, al-Misbah al-Munir, Lisan al-Arab)",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "attributionText": "Classical Arabic lexicographical works transcribed on ar.wikisource.org by Wikimedia contributors (CC BY-SA 4.0 & GFDL).",
+      "sourceUrl": "https://ar.wikisource.org/",
+      "datasetVersion": "2026-12-06",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 8,
+      "code": "camel-morph-msa",
+      "sourceName": "CAMeL Lab Morphological Lexicon (MSA Nouns & Verbs)",
+      "license": "MIT",
+      "attributionText": "NYU Abu Dhabi CAMeL Lab CamelMorph MSA lexicon (LREC-COLING 2024), MIT License.",
+      "sourceUrl": "https://github.com/CAMeL-Lab/camel_morph",
+      "datasetVersion": "LREC-COLING-2024",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 9,
+      "code": "camel-gahwa-gulf",
+      "sourceName": "CAMeL Lab Gahwa Gulf Arabic Lexicon",
+      "license": "MIT",
+      "attributionText": "NYU Abu Dhabi CAMeL Lab Gahwa Gulf Arabic lexicon v1.1, MIT License.",
+      "sourceUrl": "https://github.com/CAMeL-Lab/Gahwa",
+      "datasetVersion": "v1.1",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 10,
+      "code": "camel-morph-egy",
+      "sourceName": "CAMeL Lab Egyptian Arabic Verb Lexicon",
+      "license": "MIT",
+      "attributionText": "NYU Abu Dhabi CAMeL Lab Egyptian Arabic morphological lexicon (SIGMORPHON 2022), MIT License.",
+      "sourceUrl": "https://github.com/CAMeL-Lab/camel_morph",
+      "datasetVersion": "SIGMORPHON-2022",
+      "entriesIncludedCount": 0
+    },
+    {
+      "id": 11,
+      "code": "kaikki-dialects-ar",
+      "sourceName": "Wiktionary Arabic Dialect Lexicons via Kaikki.org",
+      "license": "CC BY-SA 4.0 & GFDL",
+      "attributionText": "Egyptian, Moroccan, Levantine, Gulf, Hijazi, and Tunisian Arabic entries from Wiktionary via Kaikki.org (CC BY-SA 4.0 & GFDL).",
+      "sourceUrl": "https://kaikki.org/dictionary/",
+      "datasetVersion": "2026-11-30",
+      "entriesIncludedCount": 0
+    }
+  ],
+  "appVsDataLicensingNote": "Arabic dictionary data is compiled from open-licensed open-source corpora (CC BY-SA 4.0, CC BY-SA 3.0 US, MIT, CC0 1.0, CC BY 2.0 FR, WordNet 3.0). The LEXICA application interface and client software are proprietary."
+}

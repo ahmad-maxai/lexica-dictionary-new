@@ -1,0 +1,77 @@
+{
+  "packId": "ar-lexica-schema-v4",
+  "datasetVersion": "2026.12-arabic-schema-v4-v0.8.0",
+  "schemaVersion": 4,
+  "integrityCheckCore": "ok",
+  "integrityCheckExtended": "ok",
+  "baselinePreservedEntries": 83419,
+  "coreAcceptedEntries": 86104,
+  "coreDistinctHeadwords": 81878,
+  "coreDistinctNormalizedLemmas": 42497,
+  "coreWordForms": 365492,
+  "extendedExtraEntries": 0,
+  "extendedWordForms": 351211,
+  "combinedAcceptedEntries": 86104,
+  "combinedDistinctHeadwords": 81878,
+  "totalSenses": 153974,
+  "totalWordForms": 716703,
+  "distinctRoots": 7303,
+  "coreDefinitionTypeBreakdown": {
+    "english_gloss": 67165,
+    "arabic_monolingual_definition": 15384,
+    "bilingual_explanation": 3555
+  },
+  "combinedDefinitionTypeBreakdown": {
+    "english_gloss": 67165,
+    "arabic_monolingual_definition": 15384,
+    "bilingual_explanation": 3555
+  },
+  "primarySourceBreakdown": {
+    "arwiktionary": 9187,
+    "kaikki-en-wikt-ar": 50160,
+    "wikidata-q13955": 10104,
+    "omw-arb": 16653
+  },
+  "dialectBreakdown": {
+    "Modern Standard Arabic (MSA)": 84757,
+    "Classical Arabic": 1204,
+    "Egyptian Arabic": 73,
+    "Maghrebi Arabic": 28,
+    "Levantine Arabic": 22,
+    "Iraqi Arabic": 19,
+    "Qur'anic Arabic": 1
+  },
+  "entriesWithExamples": 18206,
+  "entriesWithIpa": 19350,
+  "entriesWithVerifiedRoots": 45854,
+  "conflictCount": 4221,
+  "ftsVerification": {
+    "match_kitab": 10,
+    "match_book": 10
+  },
+  "pipelineStats": {
+    "baseline_preserved_entries": 83419,
+    "wikidata_accepted_senses": 0,
+    "arwikt_accepted_entries": 0,
+    "kaikki_raw_records": 233417,
+    "kaikki_skipped_nogloss": 29217,
+    "kaikki_accepted_lemmas": 30469,
+    "kaikki_rejected_invalid_hw": 102,
+    "omw_accepted_senses": 0,
+    "camel_accepted_senses": 0,
+    "gahwa_accepted_senses": 0,
+    "lane_accepted_senses": 0,
+    "wikisource_accepted_senses": 0,
+    "attached_inflections": 350060
+  },
+  "coreSha256": "a022e80cd337c06156a801dec374b94f9fe710dfd1ad24698c63552608dbe525",
+  "coreGzSha256": "28aa2dbb284785268336f2c7b3525991e31f0f8bc3f01a19a25ec2cec3a1cc6c",
+  "extSha256": "4706583a23f5da66c868295808490216eba466360273c683d97002a888fb213e",
+  "extGzSha256": "73df3e33f675cd0c183999b38cd58a90b5bcb9ac6c4ca5d08a813532daca75ab",
+  "coreSizeBytes": 80490496,
+  "coreGzSizeBytes": 22297487,
+  "extSizeBytes": 84422656,
+  "extGzSizeBytes": 21703401,
+  "buildRuntimeSeconds": 131.28,
+  "peakBuilderRssKiB": 774516
+}

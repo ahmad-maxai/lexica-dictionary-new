@@ -1,0 +1,2444 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { LanguageCode, InstalledPack } from '../types/dictionary';
+import { exportOfflineBackup, importOfflineBackup } from '../services/backupService';
+import { LANGUAGE_LIST } from '../data/languages';
+import { dictionaryDb } from '../services/dictionaryDatabase';
+import { ENGLISH_PACK_MANIFEST, isEnglishSqliteIntegrationEnabled } from '../config/englishDictionaryConfig';
+import {
+  englishPackService,
+  type EnglishPackStatus,
+  type PackInstallProgress,
+} from '../services/englishPackService';
+import {
+  englishSqliteRepo,
+  type EnglishBenchmarkReport,
+} from '../services/englishSqliteRepository';
+import { HAUSA_PACK_MANIFEST, isHausaSqliteIntegrationEnabled } from '../config/hausaDictionaryConfig';
+import { hausaPackService, type HausaPackStatus } from '../services/hausaPackService';
+import { hausaSqliteRepo, type HausaBenchmarkReport } from '../services/hausaSqliteRepository';
+import { YORUBA_PACK_MANIFEST, isYorubaSqliteIntegrationEnabled } from '../config/yorubaDictionaryConfig';
+import { yorubaPackService, type YorubaPackStatus } from '../services/yorubaPackService';
+import {
+  yorubaSqliteRepo,
+  type YorubaBenchmarkReport,
+  type YorubaInstalledStats,
+} from '../services/yorubaSqliteRepository';
+import { ARABIC_PACK_MANIFEST, isArabicSqliteIntegrationEnabled } from '../config/arabicDictionaryConfig';
+import { arabicPackService, type ArabicPackStatus } from '../services/arabicPackService';
+import {
+  arabicSqliteRepo,
+  type ArabicBenchmarkReport,
+  type ArabicInstalledStats,
+} from '../services/arabicSqliteRepository';
+import { FRENCH_PACK_MANIFEST, isFrenchSqliteIntegrationEnabled } from '../config/frenchDictionaryConfig';
+import { frenchPackService, type FrenchPackStatus } from '../services/frenchPackService';
+import {
+  frenchSqliteRepo,
+  type FrenchBenchmarkReport,
+  type FrenchInstalledStats,
+} from '../services/frenchSqliteRepository';
+import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
+import {
+  getUiCopy,
+  getContentCopy,
+  formatText,
+  getLangName,
+} from '../i18n';
+import {
+  Layers,
+  HardDriveDownload,
+  CheckCircle2,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  AlertCircle,
+  Pause,
+  ShieldCheck,
+  Trash2,
+  Gauge,
+  Archive,
+  Upload,
+  Download,
+  Scale,
+} from 'lucide-react';
+
+interface LanguageLibraryScreenProps {
+  interfaceLang: LanguageCode;
+  installedPacks: Record<LanguageCode, InstalledPack>;
+  onTogglePack: (code: LanguageCode) => void;
+  onSetLanguages: (source: LanguageCode, target: LanguageCode) => void;
+  onPreferencesUpdated?: () => void;
+}
+
+export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
+  interfaceLang,
+  installedPacks,
+  onTogglePack,
+  onPreferencesUpdated,
+}) => {
+  const [expandedLang, setExpandedLang] = useState<LanguageCode | null>('en');
+  const [downloadingCode, setDownloadingCode] = useState<LanguageCode | null>(null);
+  const [englishStatus, setEnglishStatus] = useState<EnglishPackStatus>(() =>
+    englishPackService.getCachedStatus()
+  );
+  const [englishProgress, setEnglishProgress] = useState<PackInstallProgress>(() =>
+    englishPackService.getCachedProgress()
+  );
+  const [englishActionError, setEnglishActionError] = useState<string | null>(null);
+  const [englishVerifyMsg, setEnglishVerifyMsg] = useState<string | null>(null);
+  const [benchmarkReport, setBenchmarkReport] = useState<EnglishBenchmarkReport | null>(null);
+  const [isRunningBenchmark, setIsRunningBenchmark] = useState(false);
+
+  const [hausaStatus, setHausaStatus] = useState<HausaPackStatus>(() =>
+    hausaPackService.getCachedStatus()
+  );
+  const [hausaProgress, setHausaProgress] = useState<PackInstallProgress>(() =>
+    hausaPackService.getCachedProgress()
+  );
+  const [hausaActionError, setHausaActionError] = useState<string | null>(null);
+  const [hausaVerifyMsg, setHausaVerifyMsg] = useState<string | null>(null);
+  const [hausaBenchmarkReport, setHausaBenchmarkReport] = useState<HausaBenchmarkReport | null>(null);
+  const [isRunningHausaBenchmark, setIsRunningHausaBenchmark] = useState(false);
+  const [isHausaExtendedBusy, setIsHausaExtendedBusy] = useState(false);
+
+  const [yorubaStatus, setYorubaStatus] = useState<YorubaPackStatus>(() =>
+    yorubaPackService.getCachedStatus()
+  );
+  const [yorubaProgress, setYorubaProgress] = useState<PackInstallProgress>(() =>
+    yorubaPackService.getCachedProgress()
+  );
+  const [yorubaLiveStats, setYorubaLiveStats] = useState<YorubaInstalledStats | null>(null);
+  const [yorubaActionError, setYorubaActionError] = useState<string | null>(null);
+  const [yorubaVerifyMsg, setYorubaVerifyMsg] = useState<string | null>(null);
+  const [yorubaBenchmarkReport, setYorubaBenchmarkReport] = useState<YorubaBenchmarkReport | null>(null);
+  const [isRunningYorubaBenchmark, setIsRunningYorubaBenchmark] = useState(false);
+  const [isYorubaExtendedBusy, setIsYorubaExtendedBusy] = useState(false);
+
+  const [arabicStatus, setArabicStatus] = useState<ArabicPackStatus>(() =>
+    arabicPackService.getCachedStatus()
+  );
+  const [arabicProgress, setArabicProgress] = useState<PackInstallProgress>(() =>
+    arabicPackService.getCachedProgress()
+  );
+  const [arabicLiveStats, setArabicLiveStats] = useState<ArabicInstalledStats | null>(null);
+  const [arabicActionError, setArabicActionError] = useState<string | null>(null);
+  const [arabicVerifyMsg, setArabicVerifyMsg] = useState<string | null>(null);
+  const [arabicBenchmarkReport, setArabicBenchmarkReport] = useState<ArabicBenchmarkReport | null>(null);
+  const [isRunningArabicBenchmark, setIsRunningArabicBenchmark] = useState(false);
+  const [isArabicExtendedBusy, setIsArabicExtendedBusy] = useState(false);
+
+  const [frenchStatus, setFrenchStatus] = useState<FrenchPackStatus>(() =>
+    frenchPackService.getCachedStatus()
+  );
+  const [frenchProgress, setFrenchProgress] = useState<PackInstallProgress>(() =>
+    frenchPackService.getCachedProgress()
+  );
+  const [frenchLiveStats, setFrenchLiveStats] = useState<FrenchInstalledStats | null>(null);
+  const [frenchActionError, setFrenchActionError] = useState<string | null>(null);
+  const [frenchVerifyMsg, setFrenchVerifyMsg] = useState<string | null>(null);
+  const [frenchBenchmarkReport, setFrenchBenchmarkReport] = useState<FrenchBenchmarkReport | null>(null);
+  const [isRunningFrenchBenchmark, setIsRunningFrenchBenchmark] = useState(false);
+  const [isFrenchExtendedBusy, setIsFrenchExtendedBusy] = useState(false);
+
+  const [attributionModalState, setAttributionModalState] = useState<{
+    lang: 'ha' | 'yo' | 'ar' | 'fr';
+    tab: 'sources' | 'conflicts';
+  } | null>(null);
+
+  const [isBackupBusy, setIsBackupBusy] = useState(false);
+  const [backupStatusMsg, setBackupStatusMsg] = useState<string | null>(null);
+  const [backupErrorMsg, setBackupErrorMsg] = useState<string | null>(null);
+  const [needsConflictReplace, setNeedsConflictReplace] = useState(false);
+  const [pendingWebBackupFile, setPendingWebBackupFile] = useState<File | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsubStatusEn = englishPackService.subscribeStatus(setEnglishStatus);
+    const unsubProgressEn = englishPackService.subscribeProgress(setEnglishProgress);
+    const unsubStatusHa = hausaPackService.subscribeStatus(setHausaStatus);
+    const unsubProgressHa = hausaPackService.subscribeProgress(setHausaProgress);
+    const unsubStatusYo = yorubaPackService.subscribeStatus(setYorubaStatus);
+    const unsubProgressYo = yorubaPackService.subscribeProgress(setYorubaProgress);
+    const unsubStatusAr = arabicPackService.subscribeStatus(setArabicStatus);
+    const unsubProgressAr = arabicPackService.subscribeProgress(setArabicProgress);
+    const unsubStatusFr = frenchPackService.subscribeStatus(setFrenchStatus);
+    const unsubProgressFr = frenchPackService.subscribeProgress(setFrenchProgress);
+    void englishPackService.refreshStatus();
+    void hausaPackService.refreshStatus();
+    void yorubaPackService.refreshStatus();
+    void arabicPackService.refreshStatus();
+    void frenchPackService.refreshStatus();
+    return () => {
+      unsubStatusEn();
+      unsubProgressEn();
+      unsubStatusHa();
+      unsubProgressHa();
+      unsubStatusYo();
+      unsubProgressYo();
+      unsubStatusAr();
+      unsubProgressAr();
+      unsubStatusFr();
+      unsubProgressFr();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!yorubaStatus.installed || !yorubaSqliteRepo.isPackActive()) {
+      setYorubaLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    yorubaSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setYorubaLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setYorubaLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [yorubaStatus.installed, yorubaStatus.extendedInstalled, yorubaStatus.dbPath]);
+
+  useEffect(() => {
+    if (!arabicStatus.installed || !arabicSqliteRepo.isPackActive()) {
+      setArabicLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    arabicSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setArabicLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setArabicLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [arabicStatus.installed, arabicStatus.extendedInstalled, arabicStatus.dbPath]);
+
+  useEffect(() => {
+    if (!frenchStatus.installed || !frenchSqliteRepo.isPackActive()) {
+      setFrenchLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    frenchSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setFrenchLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setFrenchLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [frenchStatus.installed, frenchStatus.extendedInstalled, frenchStatus.dbPath]);
+
+  const copy = getUiCopy(interfaceLang);
+  const content = getContentCopy(interfaceLang);
+
+  const liveStats = dictionaryDb.getLanguagePackStats();
+  const sqliteEnEnabled = isEnglishSqliteIntegrationEnabled();
+  const sqliteHaEnabled = isHausaSqliteIntegrationEnabled();
+  const sqliteYoEnabled = isYorubaSqliteIntegrationEnabled();
+  const sqliteArEnabled = isArabicSqliteIntegrationEnabled();
+  const sqliteFrEnabled = isFrenchSqliteIntegrationEnabled();
+  const isNativeAndroid = englishPackService.isNativeAndroid();
+  const useSqliteEnglishCard = sqliteEnEnabled && (isNativeAndroid || englishStatus.installed);
+  const useSqliteHausaCard = sqliteHaEnabled && (isNativeAndroid || hausaStatus.installed);
+  const useSqliteYorubaCard = sqliteYoEnabled && (isNativeAndroid || yorubaStatus.installed);
+  const useSqliteArabicCard = sqliteArEnabled && (isNativeAndroid || arabicStatus.installed);
+  const useSqliteFrenchCard = sqliteFrEnabled && (isNativeAndroid || frenchStatus.installed);
+
+  const totalInstalledBytes = Object.values(liveStats).reduce((sum, stat) => {
+    if (stat.code === 'en' && useSqliteEnglishCard) {
+      return englishStatus.installed
+        ? sum + (englishStatus.dbSizeBytes || ENGLISH_PACK_MANIFEST.uncompressedSizeBytes)
+        : sum;
+    }
+    if (stat.code === 'ha' && useSqliteHausaCard) {
+      return hausaStatus.installed
+        ? sum + (hausaStatus.dbSizeBytes || HAUSA_PACK_MANIFEST.uncompressedSizeBytes)
+        : sum;
+    }
+    if (stat.code === 'yo' && useSqliteYorubaCard) {
+      return yorubaStatus.installed
+        ? sum +
+            (yorubaStatus.dbSizeBytes || YORUBA_PACK_MANIFEST.uncompressedSizeBytes) +
+            (yorubaStatus.extendedInstalled ? yorubaStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
+    if (stat.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed
+        ? sum +
+            (arabicStatus.dbSizeBytes || ARABIC_PACK_MANIFEST.uncompressedSizeBytes) +
+            (arabicStatus.extendedInstalled ? arabicStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
+    if (stat.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed
+        ? sum +
+            (frenchStatus.dbSizeBytes || FRENCH_PACK_MANIFEST.uncompressedSizeBytes) +
+            (frenchStatus.extendedInstalled ? frenchStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
+    return stat.isInstalled ? sum + stat.actualSizeBytes : sum;
+  }, 0);
+  const totalInstalledMb = totalInstalledBytes / (1024 * 1024);
+
+  const installedCount = Object.values(liveStats).filter((s) => {
+    if (s.code === 'en' && useSqliteEnglishCard) {
+      return englishStatus.installed;
+    }
+    if (s.code === 'ha' && useSqliteHausaCard) {
+      return hausaStatus.installed;
+    }
+    if (s.code === 'yo' && useSqliteYorubaCard) {
+      return yorubaStatus.installed;
+    }
+    if (s.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed;
+    }
+    if (s.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed;
+    }
+    return s.isInstalled;
+  }).length;
+
+  const totalActiveEntries = Object.values(liveStats).reduce((sum, s) => {
+    if (s.code === 'en' && useSqliteEnglishCard) {
+      return englishStatus.installed
+        ? sum + (englishStatus.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'ha' && useSqliteHausaCard) {
+      return hausaStatus.installed
+        ? sum + (hausaStatus.acceptedEntries || HAUSA_PACK_MANIFEST.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'yo' && useSqliteYorubaCard) {
+      return yorubaStatus.installed
+        ? sum + (yorubaLiveStats?.acceptedEntries ?? yorubaStatus.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'ar' && useSqliteArabicCard) {
+      return arabicStatus.installed
+        ? sum + (arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'fr' && useSqliteFrenchCard) {
+      return frenchStatus.installed
+        ? sum + (frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries)
+        : sum;
+    }
+    return sum + s.loadedEntriesCount;
+  }, 0);
+
+  const handleInstallOrResumeEnglish = async () => {
+    setEnglishActionError(null);
+    setEnglishVerifyMsg(null);
+    setDownloadingCode('en');
+    try {
+      await englishPackService.installEnglishPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setEnglishActionError(
+          err instanceof Error ? err.message : 'Unable to install offline English SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveEnglish = async () => {
+    setEnglishActionError(null);
+    setEnglishVerifyMsg(null);
+    setBenchmarkReport(null);
+    setDownloadingCode('en');
+    try {
+      await englishPackService.removeEnglishPack();
+    } catch (err) {
+      setEnglishActionError(err instanceof Error ? err.message : 'Unable to remove English pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyEnglish = async () => {
+    setEnglishActionError(null);
+    setEnglishVerifyMsg(null);
+    try {
+      const verified = await englishPackService.verifyInstalledPack();
+      setEnglishVerifyMsg(
+        `SQLite quick_check OK · ${(verified.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setEnglishActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunEnglishBenchmark = async () => {
+    setEnglishActionError(null);
+    setIsRunningBenchmark(true);
+    try {
+      const report = await englishSqliteRepo.runBenchmark();
+      setBenchmarkReport(report);
+    } catch (err) {
+      setEnglishActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningBenchmark(false);
+    }
+  };
+
+  const handleInstallOrResumeHausa = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    setDownloadingCode('ha');
+    try {
+      await hausaPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setHausaActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Hausa SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveHausa = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    setHausaBenchmarkReport(null);
+    setDownloadingCode('ha');
+    try {
+      await hausaPackService.removePack();
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Unable to remove Hausa pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyHausa = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    try {
+      const verified = await hausaPackService.verifyInstalledPack();
+      setHausaVerifyMsg(
+        `SQLite quick_check OK · ${(verified.acceptedEntries || HAUSA_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunHausaBenchmark = async () => {
+    setHausaActionError(null);
+    setIsRunningHausaBenchmark(true);
+    try {
+      const report = await hausaSqliteRepo.runBenchmark();
+      setHausaBenchmarkReport(report);
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningHausaBenchmark(false);
+    }
+  };
+
+  const handleInstallHausaExtended = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    setIsHausaExtendedBusy(true);
+    try {
+      await hausaPackService.installExtendedPack();
+      setHausaVerifyMsg('Hausa Extended Companion Pack installed (examples, multi-sense, etymology & conflicts ready).');
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Unable to install Hausa Extended pack.');
+    } finally {
+      setIsHausaExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveHausaExtended = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    setIsHausaExtendedBusy(true);
+    try {
+      await hausaPackService.removeExtendedPack();
+      setHausaVerifyMsg('Hausa Extended Companion Pack removed. Hausa Core pack remains active.');
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Unable to remove Hausa Extended pack.');
+    } finally {
+      setIsHausaExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyHausaExtended = async () => {
+    setHausaActionError(null);
+    setHausaVerifyMsg(null);
+    try {
+      await hausaPackService.verifyExtendedPack();
+      setHausaVerifyMsg('Hausa Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setHausaActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
+  const handleInstallOrResumeYoruba = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    setDownloadingCode('yo');
+    try {
+      await yorubaPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setYorubaActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Yoruba SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveYoruba = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    setYorubaBenchmarkReport(null);
+    setYorubaLiveStats(null);
+    setDownloadingCode('yo');
+    try {
+      await yorubaPackService.removePack();
+    } catch (err) {
+      setYorubaActionError(err instanceof Error ? err.message : 'Unable to remove Yoruba pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyYoruba = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    try {
+      const verified = await yorubaPackService.verifyInstalledPack();
+      const live = yorubaSqliteRepo.isPackActive() ? await yorubaSqliteRepo.getInstalledStats() : null;
+      if (live) setYorubaLiveStats(live);
+      setYorubaVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || YORUBA_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setYorubaActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunYorubaBenchmark = async () => {
+    setYorubaActionError(null);
+    setIsRunningYorubaBenchmark(true);
+    try {
+      const report = await yorubaSqliteRepo.runBenchmark();
+      setYorubaBenchmarkReport(report);
+    } catch (err) {
+      setYorubaActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningYorubaBenchmark(false);
+    }
+  };
+
+  const handleInstallYorubaExtended = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    setIsYorubaExtendedBusy(true);
+    try {
+      await yorubaPackService.installExtendedPack();
+      setYorubaVerifyMsg(
+        'Yoruba Extended Companion Pack installed (multi-sense definitions, Tatoeba examples, etymology & conflicts ready).'
+      );
+    } catch (err) {
+      setYorubaActionError(
+        err instanceof Error ? err.message : 'Unable to install Yoruba Extended pack.'
+      );
+    } finally {
+      setIsYorubaExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveYorubaExtended = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    setIsYorubaExtendedBusy(true);
+    try {
+      await yorubaPackService.removeExtendedPack();
+      setYorubaVerifyMsg('Yoruba Extended Companion Pack removed. Yoruba Core pack remains active.');
+    } catch (err) {
+      setYorubaActionError(
+        err instanceof Error ? err.message : 'Unable to remove Yoruba Extended pack.'
+      );
+    } finally {
+      setIsYorubaExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyYorubaExtended = async () => {
+    setYorubaActionError(null);
+    setYorubaVerifyMsg(null);
+    try {
+      await yorubaPackService.verifyExtendedPack();
+      setYorubaVerifyMsg('Yoruba Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setYorubaActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
+  const handleInstallOrResumeArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setDownloadingCode('ar');
+    try {
+      await arabicPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setArabicActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Arabic SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setArabicBenchmarkReport(null);
+    setArabicLiveStats(null);
+    setDownloadingCode('ar');
+    try {
+      await arabicPackService.removePack();
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Unable to remove Arabic pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyArabic = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    try {
+      const verified = await arabicPackService.verifyInstalledPack();
+      const live = arabicSqliteRepo.isPackActive() ? await arabicSqliteRepo.getInstalledStats() : null;
+      if (live) setArabicLiveStats(live);
+      setArabicVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || ARABIC_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunArabicBenchmark = async () => {
+    setArabicActionError(null);
+    setIsRunningArabicBenchmark(true);
+    try {
+      const report = await arabicSqliteRepo.runBenchmark();
+      setArabicBenchmarkReport(report);
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningArabicBenchmark(false);
+    }
+  };
+
+  const handleInstallArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setIsArabicExtendedBusy(true);
+    try {
+      await arabicPackService.installExtendedPack();
+      setArabicVerifyMsg(
+        'Arabic Extended Companion Pack installed (Semitic roots, additional senses, Tatoeba examples & conflict reviews ready).'
+      );
+    } catch (err) {
+      setArabicActionError(
+        err instanceof Error ? err.message : 'Unable to install Arabic Extended pack.'
+      );
+    } finally {
+      setIsArabicExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    setIsArabicExtendedBusy(true);
+    try {
+      await arabicPackService.removeExtendedPack();
+      setArabicVerifyMsg('Arabic Extended Companion Pack removed. Arabic Core pack remains active.');
+    } catch (err) {
+      setArabicActionError(
+        err instanceof Error ? err.message : 'Unable to remove Arabic Extended pack.'
+      );
+    } finally {
+      setIsArabicExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyArabicExtended = async () => {
+    setArabicActionError(null);
+    setArabicVerifyMsg(null);
+    try {
+      await arabicPackService.verifyExtendedPack();
+      setArabicVerifyMsg('Arabic Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setArabicActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
+  const handleInstallOrResumeFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setDownloadingCode('fr');
+    try {
+      await frenchPackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setFrenchActionError(
+          err instanceof Error ? err.message : 'Unable to install offline French SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setFrenchBenchmarkReport(null);
+    setFrenchLiveStats(null);
+    setDownloadingCode('fr');
+    try {
+      await frenchPackService.removePack();
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Unable to remove French pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyFrench = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    try {
+      const verified = await frenchPackService.verifyInstalledPack();
+      const live = frenchSqliteRepo.isPackActive() ? await frenchSqliteRepo.getInstalledStats() : null;
+      if (live) setFrenchLiveStats(live);
+      setFrenchVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || FRENCH_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunFrenchBenchmark = async () => {
+    setFrenchActionError(null);
+    setIsRunningFrenchBenchmark(true);
+    try {
+      const report = await frenchSqliteRepo.runBenchmark();
+      setFrenchBenchmarkReport(report);
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningFrenchBenchmark(false);
+    }
+  };
+
+  const handleInstallFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setIsFrenchExtendedBusy(true);
+    try {
+      await frenchPackService.installExtendedPack();
+      setFrenchVerifyMsg(
+        'French Extended Companion Pack installed (conjugation tables, multi-sense definitions, Tatoeba examples, etymology & conflict reviews ready).'
+      );
+    } catch (err) {
+      setFrenchActionError(
+        err instanceof Error ? err.message : 'Unable to install French Extended pack.'
+      );
+    } finally {
+      setIsFrenchExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    setIsFrenchExtendedBusy(true);
+    try {
+      await frenchPackService.removeExtendedPack();
+      setFrenchVerifyMsg('French Extended Companion Pack removed. French Core pack remains active.');
+    } catch (err) {
+      setFrenchActionError(
+        err instanceof Error ? err.message : 'Unable to remove French Extended pack.'
+      );
+    } finally {
+      setIsFrenchExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyFrenchExtended = async () => {
+    setFrenchActionError(null);
+    setFrenchVerifyMsg(null);
+    try {
+      await frenchPackService.verifyExtendedPack();
+      setFrenchVerifyMsg('French Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setFrenchActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setBackupErrorMsg(null);
+    setBackupStatusMsg(null);
+    setNeedsConflictReplace(false);
+    setIsBackupBusy(true);
+    try {
+      const summary = await exportOfflineBackup({ includeEnglishPack: englishStatus.installed });
+      const sizeText = summary.includesEnglishSqlite
+        ? `${(summary.englishDbBytes / (1024 * 1024)).toFixed(2)} MiB SQLite + 6 bundled packs`
+        : '6 bundled language packs & saved study data';
+      setBackupStatusMsg(
+        `Offline backup saved (${sizeText}). SHA-256 checksum recorded in archive manifest.`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'BACKUP_CANCELLED') {
+        setBackupErrorMsg(err instanceof Error ? err.message : 'Failed to export offline backup.');
+      }
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  const runRestoreFromBackup = async (replaceExisting: boolean, webFile?: File) => {
+    setBackupErrorMsg(null);
+    setBackupStatusMsg(null);
+    setIsBackupBusy(true);
+    try {
+      const summary = await importOfflineBackup({ replaceExisting, webFile });
+      setNeedsConflictReplace(false);
+      setPendingWebBackupFile(null);
+      onPreferencesUpdated?.();
+      const enDetail = summary.includesEnglishSqlite
+        ? ` + English SQLite v${summary.englishDatasetVersion} (${summary.englishEntriesCount.toLocaleString()} entries)`
+        : '';
+      setBackupStatusMsg(
+        `Restored ${summary.restoredPackCount} pack state(s), ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline${enDetail}.`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'BACKUP_CANCELLED') {
+        return;
+      }
+      if (code === 'BACKUP_DUPLICATE_PACK' || code === 'BACKUP_CONFLICT_EXISTS') {
+        setNeedsConflictReplace(true);
+        if (webFile) {
+          setPendingWebBackupFile(webFile);
+        }
+      } else {
+        setNeedsConflictReplace(false);
+      }
+      setBackupErrorMsg(err instanceof Error ? err.message : 'Failed to restore backup archive.');
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  const handleRestoreBackupClick = () => {
+    if (isNativeAndroid) {
+      void runRestoreFromBackup(false);
+      return;
+    }
+    backupFileInputRef.current?.click();
+  };
+
+  const handleWebBackupFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void runRestoreFromBackup(false, file);
+  };
+
+  const isBackupProgressStage =
+    englishProgress.stage === 'exporting_backup' ||
+    englishProgress.stage === 'reading_backup' ||
+    englishProgress.stage === 'verifying_backup' ||
+    englishProgress.stage === 'restoring_backup';
+
+  const handleDownloadToggle = (code: LanguageCode) => {
+    if (code === 'en' && useSqliteEnglishCard) {
+      if (englishStatus.installed) {
+        void handleRemoveEnglish();
+      } else {
+        void handleInstallOrResumeEnglish();
+      }
+      return;
+    }
+    if (code === 'ha' && useSqliteHausaCard) {
+      if (hausaStatus.installed) {
+        void handleRemoveHausa();
+      } else {
+        void handleInstallOrResumeHausa();
+      }
+      return;
+    }
+    if (code === 'yo' && useSqliteYorubaCard) {
+      if (yorubaStatus.installed) {
+        void handleRemoveYoruba();
+      } else {
+        void handleInstallOrResumeYoruba();
+      }
+      return;
+    }
+    if (code === 'ar' && useSqliteArabicCard) {
+      if (arabicStatus.installed) {
+        void handleRemoveArabic();
+      } else {
+        void handleInstallOrResumeArabic();
+      }
+      return;
+    }
+    if (code === 'fr' && useSqliteFrenchCard) {
+      if (frenchStatus.installed) {
+        void handleRemoveFrench();
+      } else {
+        void handleInstallOrResumeFrench();
+      }
+      return;
+    }
+    setDownloadingCode(code);
+    setTimeout(() => {
+      onTogglePack(code);
+      setDownloadingCode(null);
+    }, 250);
+  };
+
+  return (
+    <div className="pb-24 sm:pb-16 text-slate-900 dark:text-slate-100 max-w-3xl mx-auto px-4 sm:px-6 pt-6 transition-colors">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div>
+          <h1 className="text-2xl font-bold font-serif-editorial text-slate-900 dark:text-slate-50 flex items-center gap-2">
+            <Layers className="w-6 h-6 text-[#204031] dark:text-[#7E9E88]" />
+            <span>{copy.library.title}</span>
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {copy.library.subtitle}
+          </p>
+        </div>
+
+        {/* Real Storage & Record Summary */}
+        <div className="flex items-center gap-2 bg-white dark:bg-[#15231D] px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs">
+          <Database className="w-4 h-4 text-[#345E4C] dark:text-[#7E9E88]" />
+          <div className="text-slate-700 dark:text-slate-300 tabular-nums">
+            {formatText(copy.library.localDataSummary, {
+              mb: totalInstalledMb.toFixed(2),
+              entries: totalActiveEntries,
+              active: installedCount,
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Language Packs List */}
+      <div className="space-y-4">
+        {LANGUAGE_LIST.map((lang) => {
+          const stat = liveStats[lang.code];
+          const isEnglishSqliteCard = lang.code === 'en' && useSqliteEnglishCard;
+          const isHausaSqliteCard = lang.code === 'ha' && useSqliteHausaCard;
+          const isYorubaSqliteCard = lang.code === 'yo' && useSqliteYorubaCard;
+          const isArabicSqliteCard = lang.code === 'ar' && useSqliteArabicCard;
+          const isFrenchSqliteCard = lang.code === 'fr' && useSqliteFrenchCard;
+          const pack = installedPacks[lang.code] || {
+            code: lang.code,
+            installed: stat.isInstalled,
+            version: stat.datasetVersion,
+            sizeMb: stat.actualSizeMb,
+          };
+          const isInstalled = isEnglishSqliteCard
+            ? englishStatus.installed
+            : isHausaSqliteCard
+            ? hausaStatus.installed
+            : isYorubaSqliteCard
+            ? yorubaStatus.installed
+            : isArabicSqliteCard
+            ? arabicStatus.installed
+            : isFrenchSqliteCard
+            ? frenchStatus.installed
+            : stat.isInstalled;
+          const displayVersion = isEnglishSqliteCard
+            ? englishStatus.datasetVersion || ENGLISH_PACK_MANIFEST.packVersion
+            : isHausaSqliteCard
+            ? hausaStatus.datasetVersion || HAUSA_PACK_MANIFEST.packVersion
+            : isYorubaSqliteCard
+            ? yorubaStatus.datasetVersion || YORUBA_PACK_MANIFEST.packVersion
+            : isArabicSqliteCard
+            ? arabicStatus.datasetVersion || ARABIC_PACK_MANIFEST.packVersion
+            : isFrenchSqliteCard
+            ? frenchStatus.datasetVersion || FRENCH_PACK_MANIFEST.packVersion
+            : pack.version;
+          const isEnglishCoreLayer =
+            isEnglishSqliteCard &&
+            (englishStatus.packLayer !== 'full' || ENGLISH_PACK_MANIFEST.packLayer === 'core') &&
+            !englishStatus.extendedInstalled;
+          const yorubaManifestBilingualLinks =
+            (YORUBA_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (YORUBA_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const arabicManifestBilingualLinks =
+            (ARABIC_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (ARABIC_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const frenchManifestBilingualLinks =
+            (FRENCH_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (FRENCH_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const displayEntries = isEnglishSqliteCard
+            ? isInstalled
+              ? englishStatus.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries
+              : ENGLISH_PACK_MANIFEST.acceptedEntries
+            : isHausaSqliteCard
+            ? isInstalled
+              ? hausaStatus.acceptedEntries || HAUSA_PACK_MANIFEST.acceptedEntries
+              : HAUSA_PACK_MANIFEST.acceptedEntries
+            : isYorubaSqliteCard
+            ? isInstalled
+              ? yorubaLiveStats?.acceptedEntries ?? yorubaStatus.acceptedEntries
+              : YORUBA_PACK_MANIFEST.acceptedEntries
+            : isArabicSqliteCard
+            ? isInstalled
+              ? arabicLiveStats?.acceptedEntries ?? arabicStatus.acceptedEntries
+              : ARABIC_PACK_MANIFEST.acceptedEntries
+            : isFrenchSqliteCard
+            ? isInstalled
+              ? frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries
+              : FRENCH_PACK_MANIFEST.acceptedEntries
+            : stat.loadedEntriesCount;
+          const displaySenses = isEnglishSqliteCard
+            ? isEnglishCoreLayer
+              ? englishStatus.corePrimarySenses ||
+                ENGLISH_PACK_MANIFEST.corePrimarySenses ||
+                ENGLISH_PACK_MANIFEST.acceptedEntries
+              : isInstalled
+                ? englishStatus.totalSenses || ENGLISH_PACK_MANIFEST.totalSenses
+                : ENGLISH_PACK_MANIFEST.totalSenses
+            : isHausaSqliteCard
+            ? isInstalled
+              ? hausaStatus.totalSenses || HAUSA_PACK_MANIFEST.totalSenses
+              : HAUSA_PACK_MANIFEST.totalSenses
+            : isYorubaSqliteCard
+            ? isInstalled
+              ? yorubaLiveStats?.totalSenses ??
+                (yorubaStatus.extendedInstalled
+                  ? yorubaStatus.totalSenses || YORUBA_PACK_MANIFEST.totalSenses
+                  : yorubaStatus.corePrimarySenses ||
+                    yorubaStatus.totalSenses ||
+                    YORUBA_PACK_MANIFEST.corePrimarySenses ||
+                    YORUBA_PACK_MANIFEST.acceptedEntries)
+              : YORUBA_PACK_MANIFEST.corePrimarySenses || YORUBA_PACK_MANIFEST.acceptedEntries
+            : isArabicSqliteCard
+            ? isInstalled
+              ? arabicLiveStats?.totalSenses ??
+                (arabicStatus.extendedInstalled
+                  ? arabicStatus.totalSenses || ARABIC_PACK_MANIFEST.totalSenses
+                  : arabicStatus.corePrimarySenses ||
+                    arabicStatus.totalSenses ||
+                    ARABIC_PACK_MANIFEST.corePrimarySenses ||
+                    ARABIC_PACK_MANIFEST.acceptedEntries)
+              : ARABIC_PACK_MANIFEST.corePrimarySenses || ARABIC_PACK_MANIFEST.acceptedEntries
+            : isFrenchSqliteCard
+            ? isInstalled
+              ? frenchLiveStats?.totalSenses ??
+                (frenchStatus.extendedInstalled
+                  ? frenchStatus.totalSenses || FRENCH_PACK_MANIFEST.totalSenses
+                  : frenchStatus.corePrimarySenses ||
+                    frenchStatus.totalSenses ||
+                    FRENCH_PACK_MANIFEST.corePrimarySenses ||
+                    FRENCH_PACK_MANIFEST.acceptedEntries)
+              : FRENCH_PACK_MANIFEST.corePrimarySenses || FRENCH_PACK_MANIFEST.acceptedEntries
+            : stat.sensesCount;
+          const displayTranslationLinks = isYorubaSqliteCard
+            ? isInstalled
+              ? yorubaLiveStats?.bilingualLinksCount ?? yorubaManifestBilingualLinks
+              : yorubaManifestBilingualLinks
+            : isArabicSqliteCard
+            ? isInstalled && arabicLiveStats
+              ? arabicLiveStats.bilingualExplanationCount + arabicLiveStats.englishGlossOnlyCount
+              : arabicManifestBilingualLinks
+            : isFrenchSqliteCard
+            ? isInstalled && frenchLiveStats
+              ? frenchLiveStats.bilingualExplanationCount + frenchLiveStats.englishGlossOnlyCount
+              : frenchManifestBilingualLinks
+            : stat.translationRelationshipsCount;
+
+          const isExpanded = expandedLang === lang.code;
+          const isDownloading =
+            downloadingCode === lang.code ||
+            (isEnglishSqliteCard && englishStatus.inProgress) ||
+            (isHausaSqliteCard && hausaStatus.inProgress) ||
+            (isYorubaSqliteCard && yorubaStatus.inProgress) ||
+            (isArabicSqliteCard && arabicStatus.inProgress) ||
+            (isFrenchSqliteCard && frenchStatus.inProgress);
+          const kbSize = Math.round(stat.actualSizeBytes / 1024);
+          const enCompressedMb = (ENGLISH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const enUncompressedMb = (
+            (isInstalled && englishStatus.dbSizeBytes
+              ? englishStatus.dbSizeBytes
+              : ENGLISH_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const haCompressedMb = (HAUSA_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const haUncompressedMb = (
+            (isInstalled && hausaStatus.dbSizeBytes
+              ? hausaStatus.dbSizeBytes
+              : HAUSA_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const yoCompressedMb = (YORUBA_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const yoUncompressedMb = (
+            (isInstalled && yorubaStatus.dbSizeBytes
+              ? yorubaStatus.dbSizeBytes
+              : YORUBA_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const arCompressedMb = (ARABIC_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const arUncompressedMb = (
+            (isInstalled && arabicStatus.dbSizeBytes
+              ? arabicStatus.dbSizeBytes
+              : ARABIC_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const frCompressedMb = (FRENCH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const frUncompressedMb = (
+            (isInstalled && frenchStatus.dbSizeBytes
+              ? frenchStatus.dbSizeBytes
+              : FRENCH_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const hasPartialResume = isEnglishSqliteCard && !isInstalled && englishStatus.partialBytes > 0;
+
+          return (
+            <div
+              key={lang.code}
+              className={`rounded-3xl border transition-all overflow-hidden ${
+                isInstalled
+                  ? 'bg-white dark:bg-[#15231D] border-slate-200/90 dark:border-slate-800 shadow-xs'
+                  : 'bg-slate-50/80 dark:bg-[#131F19]/80 border-dashed border-slate-200 dark:border-slate-800/80 opacity-90'
+              }`}
+            >
+              {/* Main Pack Bar */}
+              <div className="p-5 flex flex-wrap items-center justify-between gap-4">
+                <div
+                  className="flex items-center gap-3.5 flex-1 min-w-[200px] cursor-pointer"
+                  onClick={() => setExpandedLang(isExpanded ? null : lang.code)}
+                >
+                  <div
+                    className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 font-bold text-sm shadow-xs"
+                    style={{
+                      backgroundColor: lang.accentColor,
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    {lang.code.toUpperCase()}
+                  </div>
+
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2">
+                      <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {getLangName(lang.code, interfaceLang)}
+                      </h3>
+                      <span dir="ltr" className="text-xs font-mono text-slate-500">
+                        v{displayVersion}
+                      </span>
+                    </div>
+
+                    <div
+                      className={`text-xs text-slate-600 dark:text-slate-400 truncate ${
+                        lang.direction === 'rtl' ? 'font-arabic' : 'font-sans'
+                      }`}
+                    >
+                      {lang.nativeScript} · {content.speakersCounts[lang.code] || lang.speakersCount}{' '}
+                      {copy.library.speakersLabel}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Status & Pack Actions */}
+                <div className="flex items-center gap-2.5">
+                  <div className="text-end hidden sm:block">
+                    <div dir="ltr" className="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                      {isEnglishSqliteCard
+                        ? isInstalled
+                          ? `${enUncompressedMb} MB offline`
+                          : `${enCompressedMb} MB download · ${enUncompressedMb} MB offline`
+                        : isHausaSqliteCard
+                        ? isInstalled
+                          ? `${haUncompressedMb} MB offline`
+                          : `${haCompressedMb} MB download · ${haUncompressedMb} MB offline`
+                        : isYorubaSqliteCard
+                        ? isInstalled
+                          ? `${yoUncompressedMb} MB offline`
+                          : `${yoCompressedMb} MB download · ${yoUncompressedMb} MB offline`
+                        : isArabicSqliteCard
+                        ? isInstalled
+                          ? `${arUncompressedMb} MB offline`
+                          : `${arCompressedMb} MB download · ${arUncompressedMb} MB offline`
+                        : isFrenchSqliteCard
+                        ? isInstalled
+                          ? `${frUncompressedMb} MB offline`
+                          : `${frCompressedMb} MB download · ${frUncompressedMb} MB offline`
+                        : `${kbSize} KB (${stat.actualSizeMb.toFixed(2)} MB)`}
+                    </div>
+                    <div
+                      className={`text-[11px] font-medium tabular-nums ${
+                        isInstalled
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isInstalled
+                        ? formatText(copy.library.entriesInline, {
+                            entries: displayEntries.toLocaleString(),
+                            senses: displaySenses.toLocaleString(),
+                          })
+                        : isEnglishSqliteCard
+                          ? hasPartialResume
+                            ? `Paused (${(englishStatus.partialBytes / (1024 * 1024)).toFixed(1)} MB saved)`
+                            : copy.library.notInstalledStatus
+                          : copy.library.notInstalledStatus}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => handleDownloadToggle(lang.code)}
+                    className={`h-10 px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                      isInstalled
+                        ? 'bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600'
+                        : 'bg-[#1B382B] text-white hover:bg-[#142A20]'
+                    }`}
+                  >
+                    {isDownloading ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>{copy.library.updating}</span>
+                      </>
+                    ) : isInstalled ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>{copy.library.installed}</span>
+                      </>
+                    ) : (
+                      <>
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                        <span>
+                          {hasPartialResume
+                            ? `Resume (${enCompressedMb} MB)`
+                            : isEnglishSqliteCard
+                              ? `Install (${enCompressedMb} MB)`
+                              : isHausaSqliteCard
+                              ? `Install (${haCompressedMb} MB)`
+                              : isYorubaSqliteCard
+                              ? `Install (${yoCompressedMb} MB)`
+                              : isArabicSqliteCard
+                              ? `Install (${arCompressedMb} MB)`
+                              : isFrenchSqliteCard
+                              ? `Install (${frCompressedMb} MB)`
+                              : copy.library.installPack}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {isEnglishSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void englishPackService.pauseOrCancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Pause download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Pause</span>
+                    </button>
+                  )}
+
+                  {isHausaSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void hausaPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isYorubaSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void yorubaPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isArabicSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void arabicPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isFrenchSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void frenchPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setExpandedLang(isExpanded ? null : lang.code)}
+                    className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 transition-colors"
+                  >
+                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* English SQLite Download / Extraction Progress & Error Strip */}
+              {isEnglishSqliteCard && (isDownloading || englishActionError || englishStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{englishProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {englishProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, englishProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(englishProgress.processedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                        {(englishProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(englishActionError || englishStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{englishActionError || englishStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeEnglish()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Hausa SQLite Download / Extraction Progress & Error Strip */}
+              {isHausaSqliteCard && (isDownloading || hausaActionError || hausaStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{hausaProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {hausaProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, hausaProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(hausaProgress.processedBytes / 1024).toFixed(0)} KB /{' '}
+                        {(hausaProgress.totalBytes / 1024).toFixed(0)} KB
+                      </div>
+                    </div>
+                  )}
+
+                  {(hausaActionError || hausaStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{hausaActionError || hausaStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeHausa()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Yoruba SQLite Download / Extraction Progress & Error Strip */}
+              {isYorubaSqliteCard && (isDownloading || yorubaActionError || yorubaStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{yorubaProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {yorubaProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, yorubaProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(yorubaProgress.processedBytes / 1024).toFixed(0)} KB /{' '}
+                        {(yorubaProgress.totalBytes / 1024).toFixed(0)} KB
+                      </div>
+                    </div>
+                  )}
+
+                  {(yorubaActionError || yorubaStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{yorubaActionError || yorubaStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeYoruba()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Arabic SQLite Download / Extraction Progress & Error Strip */}
+              {isArabicSqliteCard && (isDownloading || arabicActionError || arabicStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{arabicProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {arabicProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, arabicProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(arabicProgress.processedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                        {(arabicProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(arabicActionError || arabicStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{arabicActionError || arabicStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeArabic()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* French SQLite Download / Extraction Progress & Error Strip */}
+              {isFrenchSqliteCard && (isDownloading || frenchActionError || frenchStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{frenchProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {frenchProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, frenchProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(frenchProgress.processedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                        {(frenchProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(frenchActionError || frenchStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{frenchActionError || frenchStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeFrench()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Expanded Linguistic Specification */}
+              {isExpanded && (
+                <div className="px-5 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-4 animate-in fade-in duration-200">
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/60 dark:border-slate-800">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {displayEntries.toLocaleString()}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{copy.library.entriesBox}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/60 dark:border-slate-800">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {displaySenses.toLocaleString()}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{copy.library.wordSensesBox}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/60 dark:border-slate-800">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {displayTranslationLinks.toLocaleString()}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{copy.library.translationLinksBox}</div>
+                    </div>
+                  </div>
+
+                  {isEnglishSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {ENGLISH_PACK_MANIFEST.attribution.sourceName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {ENGLISH_PACK_MANIFEST.attribution.license} · Pack v{ENGLISH_PACK_MANIFEST.packVersion} ·{' '}
+                            {ENGLISH_PACK_MANIFEST.distinctHeadwords.toLocaleString()} headwords ·{' '}
+                            {(ENGLISH_PACK_MANIFEST.totalWordForms || 134837).toLocaleString()} word forms
+                          </div>
+                        </div>
+                        {englishStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(englishStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {ENGLISH_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            Optional Extended Enrichment ({(ENGLISH_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB):
+                          </span>{' '}
+                          {englishStatus.extendedInstalled
+                            ? 'Installed — secondary senses, examples & etymologies active.'
+                            : 'Not installed (optional). Core offline dictionary remains complete for exact, prefix, inflection & definition search without downloading Extended data.'}
+                        </div>
+                      )}
+
+                      {isInstalled && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleVerifyEnglish()}
+                            className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Verify SQLite</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isRunningBenchmark}
+                            onClick={() => void handleRunEnglishBenchmark()}
+                            className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            <Gauge className="w-3.5 h-3.5" />
+                            <span>{isRunningBenchmark ? 'Running Benchmark...' : 'Run Device Benchmark'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveEnglish()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {englishVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {englishVerifyMsg}
+                        </div>
+                      )}
+
+                      {benchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Cold Open: {benchmarkReport.coldOpenMs} ms | Warm Open: {benchmarkReport.warmOpenMs} ms | FTS5: {benchmarkReport.fts5Supported ? 'YES' : 'NO'}</div>
+                          <div>Prefix: {benchmarkReport.prefixSearchMs} ms | FTS5 Search: {benchmarkReport.fts5SearchMs} ms | Pagination: {benchmarkReport.paginatedSearchMs} ms</div>
+                          <div>100-Query Loop: avg {benchmarkReport.repeated100QueriesAvgMs} ms | p95 {benchmarkReport.repeated100QueriesP95Ms} ms</div>
+                          {benchmarkReport.memoryMetrics && (
+                            <div>
+                              Java Heap: {(benchmarkReport.memoryMetrics.javaHeapUsedBytes / (1024 * 1024)).toFixed(1)} MB | Native Heap: {(benchmarkReport.memoryMetrics.nativeHeapAllocatedBytes / (1024 * 1024)).toFixed(1)} MB
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isHausaSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            Hausa Schema v{HAUSA_PACK_MANIFEST.schemaVersion} Open-Source Pack (5 Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {HAUSA_PACK_MANIFEST.attribution.license} · Pack v{HAUSA_PACK_MANIFEST.packVersion} ·{' '}
+                            {HAUSA_PACK_MANIFEST.distinctHeadwords.toLocaleString()} headwords ·{' '}
+                            {(
+                              (HAUSA_PACK_MANIFEST.hausaMonolingualCount || 0) +
+                              (HAUSA_PACK_MANIFEST.bilingualExplanationCount || 0)
+                            ).toLocaleString()}{' '}
+                            Hausa explanations · {HAUSA_PACK_MANIFEST.englishGlossOnlyCount?.toLocaleString()} EN gloss only
+                          </div>
+                        </div>
+                        {hausaStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(hausaStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {HAUSA_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(HAUSA_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(HAUSA_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {hausaStatus.extendedInstalled
+                              ? 'Installed — multi-sense definitions, Tatoeba examples, etymology, audio refs & conflict review data active.'
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for Hausa/English definitions & Ajami search.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!hausaStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isHausaExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallHausaExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isHausaExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          HAUSA_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyHausaExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isHausaExtendedBusy}
+                                    onClick={() => void handleRemoveHausaExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyHausa()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningHausaBenchmark}
+                              onClick={() => void handleRunHausaBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningHausaBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'ha', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>Licenses &amp; Conflict QA ({HAUSA_PACK_MANIFEST.conflictCount})</span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveHausa()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {hausaVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {hausaVerifyMsg}
+                        </div>
+                      )}
+
+                      {hausaBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact: {hausaBenchmarkReport.exactHeadwordMs} ms | Prefix: {hausaBenchmarkReport.prefixQueryMs} ms</div>
+                          <div>FTS5: {hausaBenchmarkReport.ftsDefinitionMs} ms | Normalized: {hausaBenchmarkReport.normalizedQueryMs} ms</div>
+                          <div>Entries verified: {hausaBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isYorubaSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            Yoruba Schema v{YORUBA_PACK_MANIFEST.schemaVersion} Open-Source Pack (4 Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {YORUBA_PACK_MANIFEST.attribution.license} · Pack v{YORUBA_PACK_MANIFEST.packVersion} ·{' '}
+                            {(yorubaLiveStats?.distinctHeadwords ?? YORUBA_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(
+                              (yorubaLiveStats?.yorubaMonolingualCount ??
+                                YORUBA_PACK_MANIFEST.yorubaMonolingualCount ??
+                                0) +
+                              (yorubaLiveStats?.bilingualExplanationCount ??
+                                YORUBA_PACK_MANIFEST.bilingualExplanationCount ??
+                                0)
+                            ).toLocaleString()}{' '}
+                            Yoruba explanations ·{' '}
+                            {(
+                              yorubaLiveStats?.englishGlossOnlyCount ??
+                              YORUBA_PACK_MANIFEST.englishGlossOnlyCount ??
+                              0
+                            ).toLocaleString()}{' '}
+                            EN gloss only
+                          </div>
+                        </div>
+                        {yorubaStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(yorubaStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {YORUBA_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(YORUBA_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(YORUBA_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {yorubaStatus.extendedInstalled
+                              ? `Installed — ${(yorubaLiveStats?.totalSenses ?? YORUBA_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, Tatoeba examples, etymology & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline with tonal exact and tone-insensitive search.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!yorubaStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isYorubaExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallYorubaExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isYorubaExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          YORUBA_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyYorubaExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isYorubaExtendedBusy}
+                                    onClick={() => void handleRemoveYorubaExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyYoruba()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningYorubaBenchmark}
+                              onClick={() => void handleRunYorubaBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningYorubaBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'yo', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({yorubaLiveStats?.conflictCount ?? YORUBA_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveYoruba()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {yorubaVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {yorubaVerifyMsg}
+                        </div>
+                      )}
+
+                      {yorubaBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact: {yorubaBenchmarkReport.exactHeadwordMs} ms | Prefix: {yorubaBenchmarkReport.prefixQueryMs} ms</div>
+                          <div>FTS5: {yorubaBenchmarkReport.ftsDefinitionMs} ms | Normalized: {yorubaBenchmarkReport.normalizedQueryMs} ms</div>
+                          <div>Entries verified: {yorubaBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isArabicSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            Arabic Schema v{ARABIC_PACK_MANIFEST.schemaVersion} Open-Source Pack ({ARABIC_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {ARABIC_PACK_MANIFEST.attribution.license} · Pack v{ARABIC_PACK_MANIFEST.packVersion} ·{' '}
+                            {(arabicLiveStats?.distinctHeadwords ?? ARABIC_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(
+                              (arabicLiveStats?.arabicMonolingualCount ??
+                                ARABIC_PACK_MANIFEST.arabicMonolingualCount ??
+                                0) +
+                              (arabicLiveStats?.bilingualExplanationCount ??
+                                ARABIC_PACK_MANIFEST.bilingualExplanationCount ??
+                                0)
+                            ).toLocaleString()}{' '}
+                            Arabic explanations ·{' '}
+                            {(
+                              arabicLiveStats?.englishGlossOnlyCount ??
+                              ARABIC_PACK_MANIFEST.englishGlossOnlyCount ??
+                              0
+                            ).toLocaleString()}{' '}
+                            EN gloss only
+                          </div>
+                        </div>
+                        {arabicStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(arabicStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {ARABIC_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(ARABIC_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(ARABIC_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {arabicStatus.extendedInstalled
+                              ? `Installed — ${(arabicLiveStats?.totalSenses ?? ARABIC_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, ${(arabicLiveStats?.distinctRoots || ARABIC_PACK_MANIFEST.distinctRoots).toLocaleString()} Semitic roots, Tatoeba usage examples & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for vocalized/unvocalized Arabic search, inflections & English reverse lookup.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!arabicStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isArabicExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallArabicExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isArabicExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          ARABIC_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyArabicExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isArabicExtendedBusy}
+                                    onClick={() => void handleRemoveArabicExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyArabic()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningArabicBenchmark}
+                              onClick={() => void handleRunArabicBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningArabicBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'ar', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({arabicLiveStats?.conflictCount ?? ARABIC_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveArabic()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {arabicVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {arabicVerifyMsg}
+                        </div>
+                      )}
+
+                      {arabicBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact Vocalized: {arabicBenchmarkReport.exactVocalizedMs} ms | Unvocalized: {arabicBenchmarkReport.unvocalizedNormMs} ms</div>
+                          <div>Root Query: {arabicBenchmarkReport.rootQueryMs} ms | EN Reverse: {arabicBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {arabicBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isFrenchSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            French Schema v{FRENCH_PACK_MANIFEST.schemaVersion} Open-Source Pack ({FRENCH_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {FRENCH_PACK_MANIFEST.attribution.license} · Pack v{FRENCH_PACK_MANIFEST.packVersion} ·{' '}
+                            {(frenchLiveStats?.distinctHeadwords ?? FRENCH_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(
+                              (frenchLiveStats?.frenchMonolingualCount ??
+                                FRENCH_PACK_MANIFEST.frenchMonolingualCount ??
+                                0) +
+                              (frenchLiveStats?.bilingualExplanationCount ??
+                                FRENCH_PACK_MANIFEST.bilingualExplanationCount ??
+                                0)
+                            ).toLocaleString()}{' '}
+                            French explanations ·{' '}
+                            {(
+                              frenchLiveStats?.englishGlossOnlyCount ??
+                              FRENCH_PACK_MANIFEST.englishGlossOnlyCount ??
+                              0
+                            ).toLocaleString()}{' '}
+                            EN gloss only
+                          </div>
+                        </div>
+                        {frenchStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(frenchStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {FRENCH_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(FRENCH_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(FRENCH_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {frenchStatus.extendedInstalled
+                              ? `Installed — ${(frenchLiveStats?.totalSenses ?? FRENCH_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, conjugation tables, Tatoeba usage examples, etymologies & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for accented/flexible French search, inflections, conjugations & English reverse lookup.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!frenchStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isFrenchExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallFrenchExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isFrenchExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          FRENCH_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyFrenchExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isFrenchExtendedBusy}
+                                    onClick={() => void handleRemoveFrenchExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyFrench()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningFrenchBenchmark}
+                              onClick={() => void handleRunFrenchBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningFrenchBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'fr', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({frenchLiveStats?.conflictCount ?? FRENCH_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveFrench()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {frenchVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {frenchVerifyMsg}
+                        </div>
+                      )}
+
+                      {frenchBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact Accented: {frenchBenchmarkReport.exactAccentedMs} ms | Flexible: {frenchBenchmarkReport.flexibleNormalizedMs} ms</div>
+                          <div>Inflection/Conj: {frenchBenchmarkReport.inflectionConjugationMs} ms | EN Reverse: {frenchBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {frenchBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/60 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                      {copy.library.culturalScopePrefix}{' '}
+                    </span>
+                    {content.culturalHeritage[lang.code] || lang.culturalHeritage}
+                  </div>
+
+                  {/* Dialect and Orthography Breakdown */}
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                      {formatText(copy.library.dialectsHeader, { count: lang.dialects.length })}
+                    </h4>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {lang.dialects.map((dialect) => (
+                        <div
+                          key={dialect.id}
+                          className="p-3 rounded-xl bg-white dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-2"
+                        >
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {dialect.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {dialect.region}
+                            </div>
+                          </div>
+                          {dialect.isStandard && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#204031] text-white">
+                              {copy.common.standardBadge}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Special Linguistic Characters Supported */}
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                      {copy.library.preservedChars}
+                    </h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {lang.specialChars.map((ch, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono font-medium text-slate-800 dark:text-slate-200"
+                        >
+                          {ch}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Offline Backup & Recovery (Storage Access Framework / Local File) */}
+      <section className="mt-6 rounded-3xl bg-white dark:bg-[#15231D] border border-slate-200/90 dark:border-slate-800 shadow-xs p-5 space-y-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Archive className="w-4 h-4 text-[#204031] dark:text-[#7E9E88]" />
+              <span>Offline Backup &amp; Recovery</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Export or restore installed dictionary packs, saved vocabulary, and collections to device storage without an internet connection.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
+            {isNativeAndroid ? '.lexicabackup (SAF)' : '.lexicabackup.json'}
+          </span>
+        </div>
+
+        <input
+          ref={backupFileInputRef}
+          type="file"
+          accept=".json,.lexicabackup.json,application/json"
+          className="hidden"
+          onChange={handleWebBackupFileSelected}
+        />
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={isBackupBusy || englishStatus.inProgress}
+            onClick={() => void handleExportBackup()}
+            className="h-10 px-4 rounded-xl bg-[#1B382B] hover:bg-[#142A20] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isBackupBusy ? 'Working...' : 'Export Backup'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isBackupBusy || englishStatus.inProgress}
+            onClick={handleRestoreBackupClick}
+            className="h-10 px-4 rounded-xl bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88] border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Restore Backup</span>
+          </button>
+        </div>
+
+        {isBackupProgressStage && isBackupBusy && (
+          <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+              <span>{englishProgress.message}</span>
+              <span dir="ltr" className="font-mono tabular-nums">
+                {englishProgress.percent}%
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+              <div
+                className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                style={{ width: `${Math.max(4, Math.min(100, englishProgress.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {backupStatusMsg && (
+          <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-xs text-emerald-800 dark:text-emerald-200">
+            {backupStatusMsg}
+          </div>
+        )}
+
+        {backupErrorMsg && (
+          <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 space-y-2 text-xs text-rose-800 dark:text-rose-200">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+              <span>{backupErrorMsg}</span>
+            </div>
+            {needsConflictReplace && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isBackupBusy}
+                  onClick={() => void runRestoreFromBackup(true, pendingWebBackupFile || undefined)}
+                  className="px-3 py-1.5 rounded-lg bg-rose-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  Overwrite Existing &amp; Restore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNeedsConflictReplace(false);
+                    setBackupErrorMsg(null);
+                    setPendingWebBackupFile(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#15231D] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  Keep Current
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <HausaAttributionAndReviewModal
+        isOpen={attributionModalState !== null}
+        onClose={() => setAttributionModalState(null)}
+        initialTab={attributionModalState?.tab || 'sources'}
+        language={attributionModalState?.lang || 'ha'}
+      />
+    </div>
+  );
+};
