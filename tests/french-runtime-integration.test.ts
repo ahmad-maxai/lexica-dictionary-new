@@ -586,9 +586,119 @@ async function main() {
       // Remove Core -> search reports language_not_installed without fallback
       const afterCoreRemove = await frenchPackService.removePack();
       assert.strictEqual(afterCoreRemove.installed, false);
-      const emptyCheck = await searchFrenchStandardUnified('café');
-      assert.strictEqual(emptyCheck.status, 'language_not_installed');
-      assert.strictEqual(emptyCheck.results.length, 0);
+      const res = await searchFrenchStandardUnified('café', { strictDiacritics: true });
+      assert.strictEqual(res.status, 'language_not_installed');
+      assert.strictEqual(res.results.length, 0);
+    });
+
+    await runTest('03b. Target words (Savoir + 8 words), nonexistent query & rapid concurrent search coalescing', async () => {
+      // Re-install Core & verify searches with Core installed
+      await frenchPackService.installPack();
+      await frenchSqliteRepo.closeConnection();
+
+      // Track open() calls on a wrapped executor to prove concurrent keystrokes coalesce into 1 open()
+      let openCallCount = 0;
+      const baseExec = new DiskBackedNodeSqliteExecutor();
+      const countingExec = {
+        isOpen: () => baseExec.isOpen(),
+        getDbPath: () => baseExec.getDbPath(),
+        async open(dbPath: string) {
+          openCallCount += 1;
+          await new Promise((r) => setTimeout(r, 25));
+          return baseExec.open(dbPath);
+        },
+        close: () => baseExec.close(),
+        query: <T = Record<string, unknown>>(sql: string, vals?: unknown[]) => baseExec.query<T>(sql, vals),
+      };
+      frenchSqliteRepo._injectExecutor(countingExec);
+
+      // Simulate typing "S" -> "Sa" -> "Sav" -> "Savo" -> "Savoi" -> "Savoir" rapidly before DB is opened
+      const rapid = await Promise.all([
+        searchFrenchStandardUnified('S', { limit: 20 }),
+        searchFrenchStandardUnified('Sa', { limit: 20 }),
+        searchFrenchStandardUnified('Sav', { limit: 20 }),
+        searchFrenchStandardUnified('Savo', { limit: 20 }),
+        searchFrenchStandardUnified('Savoi', { limit: 20 }),
+        searchFrenchStandardUnified('Savoir', { limit: 20 }),
+      ]);
+      assert.strictEqual(openCallCount, 1, `Concurrent searches must coalesce into 1 open(), got ${openCallCount}`);
+      const savoirRes = rapid[rapid.length - 1];
+      assert.strictEqual(savoirRes.status, 'ok');
+      assert.strictEqual(savoirRes.engineSource, 'sqlite-fr');
+      assert.ok(savoirRes.results.some((r) => r.entry.headword.toLowerCase() === 'savoir'), 'Savoir must match');
+
+      // Test all required words + accented/unaccented variants
+      const requiredWords: Array<{ query: string; expectedHeadword: string; strict?: boolean }> = [
+        { query: 'Savoir', expectedHeadword: 'savoir' },
+        { query: 'savoir', expectedHeadword: 'savoir' },
+        { query: 'maison', expectedHeadword: 'maison' },
+        { query: 'école', expectedHeadword: 'école', strict: true },
+        { query: 'ecole', expectedHeadword: 'école', strict: false },
+        { query: 'livre', expectedHeadword: 'livre' },
+        { query: 'être', expectedHeadword: 'être', strict: true },
+        { query: 'etre', expectedHeadword: 'être', strict: false },
+        { query: 'avoir', expectedHeadword: 'avoir' },
+        { query: 'forêt', expectedHeadword: 'forêt', strict: true },
+        { query: 'foret', expectedHeadword: 'forêt', strict: false },
+        { query: 'cœur', expectedHeadword: 'cœur', strict: true },
+        { query: 'coeur', expectedHeadword: 'cœur', strict: false },
+        { query: 'développement', expectedHeadword: 'développement', strict: true },
+        { query: 'developpement', expectedHeadword: 'développement', strict: false },
+      ];
+      for (const item of requiredWords) {
+        const res = await searchFrenchStandardUnified(item.query, {
+          strictDiacritics: Boolean(item.strict),
+          limit: 15,
+        });
+        assert.strictEqual(res.status, 'ok', `Query "${item.query}" must return ok`);
+        assert.ok(
+          res.results.some((r) => r.entry.headword.toLowerCase() === item.expectedHeadword),
+          `Query "${item.query}" must include headword "${item.expectedHeadword}"`
+        );
+      }
+
+      // Nonexistent word must terminate cleanly with not_found (0 results, never hang or throw)
+      const missingRes = await searchFrenchStandardUnified('xyznotaword999');
+      assert.strictEqual(missingRes.status, 'not_found');
+      assert.strictEqual(missingRes.results.length, 0);
+      assert.strictEqual(missingRes.engineSource, 'sqlite-fr');
+
+      // Simulated SQLite query error -> coordinator returns visible explicit error status (no silent fallback)
+      frenchSqliteRepo._injectExecutor({
+        isOpen: () => true,
+        getDbPath: () => nativeCoreDbPath,
+        open: async () => {},
+        close: async () => {},
+        query: async () => {
+          throw new Error('SQLITE_CANTOPEN: Simulated native query failure');
+        },
+      });
+      const errRes = await searchFrenchStandardUnified('Savoir');
+      assert.strictEqual(errRes.status, 'error');
+      assert.strictEqual(errRes.engineSource, 'sqlite-fr');
+      assert.ok(errRes.message && errRes.message.includes('SQLITE_CANTOPEN'));
+
+      // Simulated native getPackStatus failure -> coordinator returns visible explicit error status
+      await frenchSqliteRepo.closeConnection();
+      frenchSqliteRepo._injectExecutor(new DiskBackedNodeSqliteExecutor());
+      const failingBridge = createNativeBridge();
+      failingBridge.getPackStatus = async () => {
+        throw new Error('NATIVE_STATUS_FAILURE: Simulated bridge error');
+      };
+      frenchPackService.setTestingOverrides({
+        platform: 'android',
+        nativeBridge: failingBridge,
+      });
+      const statusErrRes = await searchFrenchStandardUnified('Savoir');
+      assert.strictEqual(statusErrRes.status, 'error');
+      assert.ok(statusErrRes.message && statusErrRes.message.includes('NATIVE_STATUS_FAILURE'));
+
+      // Clean up Core state before suite finishes
+      frenchPackService.setTestingOverrides({
+        platform: 'android',
+        nativeBridge: createNativeBridge(),
+      });
+      await frenchPackService.removePack();
     });
 
     await runTest('06. UI components and native Android plugin wire French SQLite cleanly', () => {
@@ -600,10 +710,15 @@ async function main() {
       const dictSrc = fs.readFileSync('src/components/DictionaryScreen.tsx', 'utf8');
       assert.ok(dictSrc.includes('searchFrenchStandardUnified'));
       assert.ok(dictSrc.includes("sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null"));
+      assert.ok(dictSrc.includes('frenchRequestIdRef'));
+      assert.ok(dictSrc.includes('finally'));
 
       const homeSrc = fs.readFileSync('src/components/HomeScreen.tsx', 'utf8');
       assert.ok(homeSrc.includes('searchFrenchStandardUnified'));
       assert.ok(homeSrc.includes("sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null"));
+      assert.ok(homeSrc.includes('frenchRequestIdRef'));
+      assert.ok(homeSrc.includes('finally'));
+      assert.ok(homeSrc.includes('Try Again'));
 
       const modalSrc = fs.readFileSync('src/components/WordDetailModal.tsx', 'utf8');
       assert.ok(modalSrc.includes('word.conjugations'));
@@ -623,6 +738,8 @@ async function main() {
       );
       assert.ok(javaSrc.includes('lexica_frenchSQLite.db'));
       assert.ok(javaSrc.includes('lexica_french_extended.db'));
+      assert.ok(javaSrc.includes('statusExecutor'));
+      assert.ok(javaSrc.includes('validateStagingDatabaseFast'));
     });
   } finally {
     await frenchSqliteRepo.closeConnection();

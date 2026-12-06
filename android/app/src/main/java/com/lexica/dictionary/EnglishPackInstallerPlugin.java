@@ -69,6 +69,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
     private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService statusExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean installInProgress = new AtomicBoolean(false);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
     private final AtomicBoolean backupInProgress = new AtomicBoolean(false);
@@ -218,7 +219,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
 
     @PluginMethod
     public void getPackStatus(PluginCall call) {
-        executor.execute(() -> {
+        statusExecutor.execute(() -> {
             try {
                 File dir = getPacksDir();
                 File activeDb = getActiveDb(dir, call);
@@ -234,9 +235,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 if (activeDb.exists() && activeDb.length() > 0) {
                     res.put("dbSizeBytes", activeDb.length());
                     try {
-                        JSObject meta = validateStagingDatabase(activeDb);
+                        JSObject meta = validateStagingDatabaseFast(activeDb);
                         res.put("installed", meta.optInt("accepted_entries", 0) > 0);
-                        populateLayerSummary(res, meta, dir);
+                        populateLayerSummary(res, meta, dir, false);
                     } catch (Exception dbErr) {
                         res.put("installed", false);
                         res.put("extendedInstalled", false);
@@ -1255,6 +1256,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
     }
 
     private void populateLayerSummary(JSObject target, JSObject metaSummary, File packsDir) {
+        populateLayerSummary(target, metaSummary, packsDir, true);
+    }
+
+    private void populateLayerSummary(JSObject target, JSObject metaSummary, File packsDir, boolean deepCheckExtended) {
         target.put("datasetVersion", metaSummary.optString("pack_version", ""));
         int schemaVer = metaSummary.optInt("schema_version", 1);
         target.put("schemaVersion", schemaVer);
@@ -1286,7 +1291,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
         int resolvedTotalSenses = "core".equals(packLayer) ? corePrimarySenses : metaSummary.optInt("total_senses", corePrimarySenses);
         if (extDb.exists() && extDb.length() > 0L) {
             try {
-                JSObject extSummary = validateExtendedDatabase(extDb);
+                JSObject extSummary = deepCheckExtended
+                    ? validateExtendedDatabase(extDb)
+                    : validateExtendedDatabaseFast(extDb);
                 int extSenses = extSummary.optInt("total_senses", 0);
                 if (extSenses > 0) {
                     resolvedTotalSenses = extSenses;
@@ -1300,6 +1307,84 @@ public class EnglishPackInstallerPlugin extends Plugin {
         target.put("extendedInstalled", extInstalled);
         target.put("extendedDbPath", extInstalled ? extDb.getAbsolutePath() : "");
         target.put("extendedDbSizeBytes", extInstalled ? extDb.length() : 0L);
+    }
+
+    private JSObject validateStagingDatabaseFast(File dbFile) throws Exception {
+        SQLiteDatabase db = null;
+        try {
+            db = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            try (Cursor tables = db.rawQuery(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('entries','word_forms','entries_fts','metadata','sources');",
+                null
+            )) {
+                if (!tables.moveToFirst() || tables.getInt(0) < 5) {
+                    throw new IOException("Missing required dictionary base tables");
+                }
+            }
+            try (Cursor anyRow = db.rawQuery("SELECT 1 FROM entries LIMIT 1;", null)) {
+                if (!anyRow.moveToFirst()) {
+                    throw new IOException("Dictionary entries table is empty");
+                }
+            }
+            return readDbMetadataSummary(db);
+        } finally {
+            if (db != null) {
+                db.close();
+            }
+        }
+    }
+
+    private JSObject validateExtendedDatabaseFast(File dbFile) throws Exception {
+        SQLiteDatabase db = null;
+        try {
+            db = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            try (Cursor tables = db.rawQuery(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('metadata','senses_ext','entry_extensions');",
+                null
+            )) {
+                if (!tables.moveToFirst() || tables.getInt(0) < 3) {
+                    throw new IOException("Missing required Extended dictionary schema tables");
+                }
+            }
+            try (Cursor anyRow = db.rawQuery("SELECT 1 FROM senses_ext LIMIT 1;", null)) {
+                if (!anyRow.moveToFirst()) {
+                    throw new IOException("Extended dictionary senses_ext table is empty");
+                }
+            }
+            return readDbMetadataSummary(db);
+        } finally {
+            if (db != null) {
+                db.close();
+            }
+        }
+    }
+
+    private JSObject readDbMetadataSummary(SQLiteDatabase db) {
+        JSObject obj = new JSObject();
+        try (Cursor c = db.rawQuery("SELECT key, value FROM metadata;", null)) {
+            while (c.moveToNext()) {
+                String k = c.getString(0);
+                String v = c.getString(1);
+                if ("accepted_entries".equals(k)
+                        || "distinct_headwords".equals(k)
+                        || "total_senses".equals(k)
+                        || "schema_version".equals(k)
+                        || "core_primary_senses".equals(k)
+                        || "total_word_forms".equals(k)) {
+                    try {
+                        obj.put(k, Integer.parseInt(v));
+                    } catch (NumberFormatException ignored) {
+                        obj.put(k, "schema_version".equals(k) ? 1 : 0);
+                    }
+                } else {
+                    obj.put(k, v);
+                }
+            }
+        }
+        if (obj.optInt("accepted_entries", 0) <= 0 && tableExists(db, "entries")) {
+            obj.put("accepted_entries", queryIntScalar(db, "SELECT COUNT(*) FROM entries;"));
+        }
+        return obj;
     }
 
     private JSObject validateStagingDatabase(File dbFile) throws Exception {

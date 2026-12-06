@@ -16,8 +16,37 @@ import { TextNormalization } from './textNormalization';
 import { SqlQueryExecutor } from './englishSqliteRepository';
 import { hausaConflictReviewService, type HausaConflictReviewRecord } from './hausaConflictReviewService';
 
+const FRENCH_SQLITE_OPEN_TIMEOUT_MS = 8000;
+const FRENCH_SQLITE_QUERY_TIMEOUT_MS = 10000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  });
+}
+
+function isStaleConnectionError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('not opened') ||
+    msg.includes('not open') ||
+    msg.includes('no available connection') ||
+    msg.includes('connection is not open')
+  );
+}
+
 class CapacitorFrenchSqliteExecutor implements SqlQueryExecutor {
   private openedPath: string | null = null;
+  private openInFlight: Promise<void> | null = null;
+  private openingTargetPath: string | null = null;
 
   public isOpen(): boolean {
     return this.openedPath !== null;
@@ -29,31 +58,81 @@ class CapacitorFrenchSqliteExecutor implements SqlQueryExecutor {
 
   public async open(dbPath: string): Promise<void> {
     if (this.openedPath === dbPath) return;
-    if (this.openedPath) {
-      await this.close();
+    if (this.openInFlight && this.openingTargetPath === dbPath) {
+      return this.openInFlight;
     }
+    if (this.openInFlight) {
+      await this.openInFlight.catch(() => undefined);
+      if (this.openedPath === dbPath) return;
+    }
+
+    this.openingTargetPath = dbPath;
+    const pending = (async () => {
+      if (this.openedPath && this.openedPath !== dbPath) {
+        await this.close();
+      }
+      try {
+        await withTimeout(
+          CapacitorSQLite.closeNCConnection({ databasePath: dbPath }),
+          FRENCH_SQLITE_OPEN_TIMEOUT_MS,
+          'Timed out closing stale French SQLite connection.'
+        );
+      } catch {
+        // Ignore stale connection close failure
+      }
+      await withTimeout(
+        CapacitorSQLite.createNCConnection({
+          databasePath: dbPath,
+          version: 1,
+        }),
+        FRENCH_SQLITE_OPEN_TIMEOUT_MS,
+        'Timed out creating French SQLite connection.'
+      );
+      try {
+        await withTimeout(
+          CapacitorSQLite.open({
+            database: dbPath,
+            readonly: true,
+          }),
+          FRENCH_SQLITE_OPEN_TIMEOUT_MS,
+          'Timed out opening French SQLite database.'
+        );
+        this.openedPath = dbPath;
+      } catch (err) {
+        this.openedPath = null;
+        try {
+          await CapacitorSQLite.closeNCConnection({ databasePath: dbPath });
+        } catch {
+          // Ignore cleanup failure
+        }
+        throw err;
+      }
+    })();
+
+    this.openInFlight = pending;
     try {
-      await CapacitorSQLite.closeNCConnection({ databasePath: dbPath });
-    } catch {
-      // Ignore stale connection close failure
+      await pending;
+    } finally {
+      if (this.openInFlight === pending) {
+        this.openInFlight = null;
+        this.openingTargetPath = null;
+      }
     }
-    await CapacitorSQLite.createNCConnection({
-      databasePath: dbPath,
-      version: 1,
-    });
-    await CapacitorSQLite.open({
-      database: dbPath,
-      readonly: true,
-    });
-    this.openedPath = dbPath;
   }
 
   public async close(): Promise<void> {
+    if (this.openInFlight) {
+      await this.openInFlight.catch(() => undefined);
+    }
     if (!this.openedPath) return;
     const pathToClose = this.openedPath;
     this.openedPath = null;
     try {
-      await CapacitorSQLite.closeNCConnection({ databasePath: pathToClose });
+      await withTimeout(
+        CapacitorSQLite.closeNCConnection({ databasePath: pathToClose }),
+        FRENCH_SQLITE_OPEN_TIMEOUT_MS,
+        'Timed out closing French SQLite connection.'
+      );
     } catch {
       // Ignore close errors
     }
@@ -63,12 +142,17 @@ class CapacitorFrenchSqliteExecutor implements SqlQueryExecutor {
     if (!this.openedPath) {
       throw new Error('French SQLite connection is not open.');
     }
-    const res = await CapacitorSQLite.query({
-      database: this.openedPath,
-      statement,
-      values,
-      readonly: true,
-    });
+    const dbPath = this.openedPath;
+    const res = await withTimeout(
+      CapacitorSQLite.query({
+        database: dbPath,
+        statement,
+        values,
+        readonly: true,
+      }),
+      FRENCH_SQLITE_QUERY_TIMEOUT_MS,
+      'French SQLite query timed out.'
+    );
     return (res.values || []) as T[];
   }
 }
@@ -251,6 +335,7 @@ export class FrenchSqliteRepository {
   private attachedExtPath: string | null = null;
   private injectedExtPath: string | null = null;
   private mutationHookRegistered = false;
+  private ensureConnectionPromise: Promise<string> | null = null;
 
   constructor(executor?: SqlQueryExecutor) {
     this.executor = executor || new CapacitorFrenchSqliteExecutor();
@@ -273,6 +358,7 @@ export class FrenchSqliteRepository {
     this.injectedExecutor = executor;
     this.extendedDbAttached = false;
     this.attachedExtPath = null;
+    this.ensureConnectionPromise = null;
   }
 
   public _injectExtendedDbPathForTest(extPath: string | null | undefined): void {
@@ -325,36 +411,72 @@ export class FrenchSqliteRepository {
   }
 
   private async ensureConnection(): Promise<string> {
+    if (this.ensureConnectionPromise) {
+      return this.ensureConnectionPromise;
+    }
+
+    const pending = (async (): Promise<string> => {
+      const exec = this.getExecutor();
+      if (exec.isOpen()) {
+        if (this.injectedExtPath && !this.extendedDbAttached) {
+          await this.attachExtendedCompanion(this.injectedExtPath);
+        }
+        return exec.getDbPath() || ':open:';
+      }
+      const status = await frenchPackService.ensureStatusLoaded();
+      if (!status.installed || !status.dbPath) {
+        throw new Error(
+          status.error
+            ? `French SQLite pack is unavailable: ${status.error}`
+            : 'French SQLite pack is not installed.'
+        );
+      }
+      if (!exec.isOpen() || exec.getDbPath() !== status.dbPath) {
+        await exec.open(status.dbPath);
+        this.extendedDbAttached = false;
+        this.attachedExtPath = null;
+      }
+      const desiredExtPath =
+        this.injectedExtPath || (status.extendedInstalled && status.extendedDbPath ? status.extendedDbPath : null);
+      if (desiredExtPath && (!this.extendedDbAttached || this.attachedExtPath !== desiredExtPath)) {
+        await this.attachExtendedCompanion(desiredExtPath);
+      } else if (!desiredExtPath && this.extendedDbAttached) {
+        try {
+          await exec.query('DETACH DATABASE ext;');
+        } catch {
+          // ignore
+        }
+        this.extendedDbAttached = false;
+        this.attachedExtPath = null;
+      }
+      return status.dbPath;
+    })();
+
+    this.ensureConnectionPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.ensureConnectionPromise === pending) {
+        this.ensureConnectionPromise = null;
+      }
+    }
+  }
+
+  private async runQueryWithRecovery<T = Record<string, unknown>>(
+    statement: string,
+    values: unknown[] = []
+  ): Promise<T[]> {
     const exec = this.getExecutor();
-    if (exec.isOpen()) {
-      if (this.injectedExtPath && !this.extendedDbAttached) {
-        await this.attachExtendedCompanion(this.injectedExtPath);
+    try {
+      return await exec.query<T>(statement, values);
+    } catch (err) {
+      if (!isStaleConnectionError(err) || this.injectedExecutor) {
+        throw err;
       }
-      return exec.getDbPath() || ':open:';
+      await this.closeConnection();
+      await this.ensureConnection();
+      return await this.getExecutor().query<T>(statement, values);
     }
-    const status = await frenchPackService.ensureStatusLoaded();
-    if (!status.installed || !status.dbPath) {
-      throw new Error('French SQLite pack is not installed.');
-    }
-    if (!exec.isOpen() || exec.getDbPath() !== status.dbPath) {
-      await exec.open(status.dbPath);
-      this.extendedDbAttached = false;
-      this.attachedExtPath = null;
-    }
-    const desiredExtPath =
-      this.injectedExtPath || (status.extendedInstalled && status.extendedDbPath ? status.extendedDbPath : null);
-    if (desiredExtPath && (!this.extendedDbAttached || this.attachedExtPath !== desiredExtPath)) {
-      await this.attachExtendedCompanion(desiredExtPath);
-    } else if (!desiredExtPath && this.extendedDbAttached) {
-      try {
-        await exec.query('DETACH DATABASE ext;');
-      } catch {
-        // ignore
-      }
-      this.extendedDbAttached = false;
-      this.attachedExtPath = null;
-    }
-    return status.dbPath;
   }
 
   public async close(): Promise<void> {
@@ -362,6 +484,9 @@ export class FrenchSqliteRepository {
   }
 
   public async closeConnection(): Promise<void> {
+    if (this.ensureConnectionPromise) {
+      await this.ensureConnectionPromise.catch(() => undefined);
+    }
     const exec = this.getExecutor();
     if (this.extendedDbAttached && exec.isOpen()) {
       try {
@@ -715,7 +840,6 @@ export class FrenchSqliteRepository {
     limit: number,
     offset: number
   ): Promise<StandardSearchResponse> {
-    const exec = this.getExecutor();
     const where: string[] = [];
     const params: unknown[] = [];
 
@@ -739,15 +863,26 @@ export class FrenchSqliteRepository {
     }
 
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const countRow = (
-      await exec.query<{ total: number }>(
-        `SELECT COUNT(*) AS total FROM entries e JOIN parts_of_speech p ON p.id = e.pos_id ${whereSql};`,
-        params
-      )
-    )[0];
-    const totalCount = Number(countRow?.total || 0);
+    let totalCount = 0;
+    if (where.length === 0) {
+      const metaRow = (
+        await this.runQueryWithRecovery<{ value: string }>(
+          "SELECT value FROM metadata WHERE key = 'accepted_entries' LIMIT 1;"
+        )
+      )[0];
+      totalCount = Number(metaRow?.value || 0);
+    }
+    if (totalCount <= 0) {
+      const countRow = (
+        await this.runQueryWithRecovery<{ total: number }>(
+          `SELECT COUNT(*) AS total FROM entries e JOIN parts_of_speech p ON p.id = e.pos_id ${whereSql};`,
+          params
+        )
+      )[0];
+      totalCount = Number(countRow?.total || 0);
+    }
 
-    const rows = await exec.query<SqlEntryRow>(
+    const rows = await this.runQueryWithRecovery<SqlEntryRow>(
       `${ENTRY_SELECT} ${whereSql} ORDER BY e.id ASC LIMIT ? OFFSET ?;`,
       [...params, limit, offset]
     );
@@ -832,29 +967,52 @@ export class FrenchSqliteRepository {
     };
 
     const { exactLower, folded, compact } = TextNormalization.normalizeFrench(rawTrimmed);
+    const normalizedNfc = rawTrimmed.normalize('NFC');
 
-    // 1. Exact accent-preserving French headword lookup
-    const exactRows = await exec.query<SqlEntryRow>(
-      `${ENTRY_SELECT} WHERE e.headword = ? OR e.headword_lower = ? LIMIT 40;`,
-      [rawTrimmed.normalize('NFC'), exactLower]
+    // 1. Indexed exact & case-insensitive French headword lookup (avoids full table SCAN on unindexed headword)
+    const exactRows = await this.runQueryWithRecovery<SqlEntryRow>(
+      `${ENTRY_SELECT} WHERE e.headword_lower = ? LIMIT 40;`,
+      [exactLower]
     );
     for (const r of exactRows) {
-      recordCandidate(r, 'headword-exact', r.headword, 1000);
+      const score = r.headword === normalizedNfc ? 1000 : 980;
+      recordCandidate(r, 'headword-exact', r.headword, score);
     }
 
-    // 2. Accent-, ligature- (œ/æ), and apostrophe/hyphen-tolerant lookup when flexible
+    // 2. Accent-, ligature- (œ/æ), and apostrophe/hyphen-tolerant indexed lookups when flexible
     if (!strictDiacritics && folded) {
-      const normRows = await exec.query<SqlEntryRow>(
-        `${ENTRY_SELECT}
-         WHERE e.headword_norm = ?
-            OR e.headword_lower = ?
-            OR e.script_variant = ?
-            OR e.script_variant_norm = ?
-         LIMIT 60;`,
-        [folded, folded, folded, folded]
+      const normHeadRows = await this.runQueryWithRecovery<SqlEntryRow>(
+        `${ENTRY_SELECT} WHERE e.headword_norm = ? LIMIT 60;`,
+        [folded]
       );
-      for (const r of normRows) {
+      for (const r of normHeadRows) {
         recordCandidate(r, 'headword-normalized', r.headword, 930);
+      }
+
+      if (folded !== exactLower) {
+        const foldedLowerRows = await this.runQueryWithRecovery<SqlEntryRow>(
+          `${ENTRY_SELECT} WHERE e.headword_lower = ? LIMIT 60;`,
+          [folded]
+        );
+        for (const r of foldedLowerRows) {
+          recordCandidate(r, 'headword-normalized', r.headword, 925);
+        }
+      }
+
+      const scriptExactRows = await this.runQueryWithRecovery<SqlEntryRow>(
+        `${ENTRY_SELECT} WHERE e.script_variant = ? LIMIT 40;`,
+        [folded]
+      );
+      for (const r of scriptExactRows) {
+        recordCandidate(r, 'headword-normalized', r.headword, 920);
+      }
+
+      const scriptNormRows = await this.runQueryWithRecovery<SqlEntryRow>(
+        `${ENTRY_SELECT} WHERE e.script_variant IS NOT NULL AND e.script_variant_norm = ? LIMIT 40;`,
+        [folded]
+      );
+      for (const r of scriptNormRows) {
+        recordCandidate(r, 'headword-normalized', r.headword, 915);
       }
     }
 
@@ -866,7 +1024,7 @@ export class FrenchSqliteRepository {
       ? 'wf.form = ?'
       : `wf.form IN (${formTerms.map(() => '?').join(',')}) OR wf.form_norm IN (${formTerms.map(() => '?').join(',')})`;
     const wfParams = strictDiacritics ? [exactLower] : [...formTerms, ...formTerms];
-    const wfRows = await exec.query<SqlEntryRow>(
+    const wfRows = await this.runQueryWithRecovery<SqlEntryRow>(
       `${ENTRY_SELECT}
        JOIN word_forms wf ON wf.entry_id = e.id
        WHERE ${wfWhere}
@@ -877,11 +1035,11 @@ export class FrenchSqliteRepository {
       recordCandidate(r, 'morphology', r.headword, 870);
     }
 
-    // 4. Prefix range search (indexed B-tree scan on headword_lower or headword_norm)
+    // 4. Prefix range search (indexed B-tree scans on headword_lower and headword_norm without OR full scan)
     if (strictDiacritics) {
       const upperExact = computePrefixUpperBound(exactLower);
       if (exactLower.length >= 2 && upperExact) {
-        const prefRows = await exec.query<SqlEntryRow>(
+        const prefRows = await this.runQueryWithRecovery<SqlEntryRow>(
           `${ENTRY_SELECT} WHERE e.headword_lower >= ? AND e.headword_lower < ? LIMIT 50;`,
           [exactLower, upperExact]
         );
@@ -892,15 +1050,19 @@ export class FrenchSqliteRepository {
     } else {
       const upperFold = computePrefixUpperBound(folded);
       if (folded.length >= 2 && upperFold) {
-        const prefRows = await exec.query<SqlEntryRow>(
-          `${ENTRY_SELECT}
-           WHERE (e.headword_norm >= ? AND e.headword_norm < ?)
-              OR (e.headword_lower >= ? AND e.headword_lower < ?)
-           LIMIT 50;`,
-          [folded, upperFold, folded, upperFold]
+        const prefNormRows = await this.runQueryWithRecovery<SqlEntryRow>(
+          `${ENTRY_SELECT} WHERE e.headword_norm >= ? AND e.headword_norm < ? LIMIT 50;`,
+          [folded, upperFold]
         );
-        for (const r of prefRows) {
+        for (const r of prefNormRows) {
           recordCandidate(r, 'headword-prefix', r.headword, 770);
+        }
+        const prefLowerRows = await this.runQueryWithRecovery<SqlEntryRow>(
+          `${ENTRY_SELECT} WHERE e.headword_lower >= ? AND e.headword_lower < ? LIMIT 50;`,
+          [folded, upperFold]
+        );
+        for (const r of prefLowerRows) {
+          recordCandidate(r, 'headword-prefix', r.headword, 768);
         }
       }
     }

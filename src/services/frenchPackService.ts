@@ -302,13 +302,26 @@ class FrenchPackService {
     });
   }
 
+  private static readonly STATUS_CHECK_TIMEOUT_MS = 8000;
+
+  private runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(timeoutMessage));
+      }, timeoutMs);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    });
+  }
+
   public async ensureStatusLoaded(): Promise<FrenchPackStatus> {
     if (this.statusLoaded) return this.getCachedStatus();
     if (this.statusLoadingPromise) return this.statusLoadingPromise;
-    this.statusLoadingPromise = this.refreshStatus().finally(() => {
-      this.statusLoadingPromise = null;
-    });
-    return this.statusLoadingPromise;
+    return this.refreshStatus();
   }
 
   public async getStatus(forceRefresh = false): Promise<FrenchPackStatus> {
@@ -320,47 +333,67 @@ class FrenchPackService {
       this.statusLoaded = true;
       return this.getCachedStatus();
     }
-    try {
-      const nativeStatus = await this.getNativePlugin().getPackStatus({
-        lang: 'fr',
-        packId: FRENCH_PACK_MANIFEST.packId,
-      });
-      const validInstalled = isValidInstalledNativeResponse(nativeStatus);
-      this.currentStatus = {
-        ...this.currentStatus,
-        ...nativeStatus,
-        installed: validInstalled,
-        acceptedEntries: validInstalled ? (nativeStatus.acceptedEntries || 0) : 0,
-        distinctHeadwords: validInstalled ? (nativeStatus.distinctHeadwords || 0) : 0,
-        totalSenses: validInstalled ? (nativeStatus.totalSenses || 0) : 0,
-        corePrimarySenses: validInstalled ? (nativeStatus.corePrimarySenses || nativeStatus.acceptedEntries || 0) : 0,
-        totalWordForms: validInstalled ? (nativeStatus.totalWordForms || 0) : 0,
-        extendedInstalled: validInstalled && Boolean(nativeStatus.extendedInstalled),
-        extendedDbPath: validInstalled && nativeStatus.extendedInstalled ? (nativeStatus.extendedDbPath || '') : '',
-        extendedDbSizeBytes:
-          validInstalled && nativeStatus.extendedInstalled ? (nativeStatus.extendedDbSizeBytes || 0) : 0,
-        platform: this.detectPlatform(),
-        error: nativeStatus?.error ?? null,
-      };
-      this.statusLoaded = true;
-      this.persistStatus();
-      this.notifyStatus(this.getCachedStatus());
-      return this.getCachedStatus();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      this.currentStatus = {
-        ...this.currentStatus,
-        installed: false,
-        acceptedEntries: 0,
-        distinctHeadwords: 0,
-        totalSenses: 0,
-        extendedInstalled: false,
-        error: msg,
-      };
-      this.statusLoaded = true;
-      this.notifyStatus(this.getCachedStatus());
-      return this.getCachedStatus();
+    if (this.statusLoadingPromise) {
+      return this.statusLoadingPromise;
     }
+
+    let pending: Promise<FrenchPackStatus> | null = null;
+    pending = (async (): Promise<FrenchPackStatus> => {
+      try {
+        const nativeStatus = await this.runWithTimeout(
+          this.getNativePlugin().getPackStatus({
+            lang: 'fr',
+            packId: FRENCH_PACK_MANIFEST.packId,
+          }),
+          FrenchPackService.STATUS_CHECK_TIMEOUT_MS,
+          'Timed out checking French offline pack status.'
+        );
+        const validInstalled = isValidInstalledNativeResponse(nativeStatus);
+        this.currentStatus = {
+          ...this.currentStatus,
+          ...nativeStatus,
+          installed: validInstalled,
+          acceptedEntries: validInstalled ? (nativeStatus.acceptedEntries || 0) : 0,
+          distinctHeadwords: validInstalled ? (nativeStatus.distinctHeadwords || 0) : 0,
+          totalSenses: validInstalled ? (nativeStatus.totalSenses || 0) : 0,
+          corePrimarySenses: validInstalled ? (nativeStatus.corePrimarySenses || nativeStatus.acceptedEntries || 0) : 0,
+          totalWordForms: validInstalled ? (nativeStatus.totalWordForms || 0) : 0,
+          extendedInstalled: validInstalled && Boolean(nativeStatus.extendedInstalled),
+          extendedDbPath: validInstalled && nativeStatus.extendedInstalled ? (nativeStatus.extendedDbPath || '') : '',
+          extendedDbSizeBytes:
+            validInstalled && nativeStatus.extendedInstalled ? (nativeStatus.extendedDbSizeBytes || 0) : 0,
+          platform: this.detectPlatform(),
+          error: nativeStatus?.error ?? null,
+        };
+        this.statusLoaded = true;
+        this.persistStatus();
+        this.notifyStatus(this.getCachedStatus());
+        return this.getCachedStatus();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        this.currentStatus = {
+          ...this.currentStatus,
+          installed: false,
+          acceptedEntries: 0,
+          distinctHeadwords: 0,
+          totalSenses: 0,
+          extendedInstalled: false,
+          inProgress: false,
+          platform: this.detectPlatform(),
+          error: msg,
+        };
+        this.statusLoaded = true;
+        this.notifyStatus(this.getCachedStatus());
+        return this.getCachedStatus();
+      } finally {
+        if (this.statusLoadingPromise === pending) {
+          this.statusLoadingPromise = null;
+        }
+      }
+    })();
+
+    this.statusLoadingPromise = pending;
+    return pending;
   }
 
   public async installCorePack(forceReinstall = false): Promise<FrenchPackStatus> {

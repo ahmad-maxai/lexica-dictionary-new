@@ -115,6 +115,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   );
   const [asyncFrenchResponse, setAsyncFrenchResponse] = useState<StandardSearchResponse | null>(null);
   const [isFrenchSearching, setIsFrenchSearching] = useState(false);
+  const [frenchRetryTick, setFrenchRetryTick] = useState(0);
+  const frenchRequestIdRef = useRef(0);
 
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus((status) => {
@@ -313,22 +315,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       !trimmed ||
       !isFrenchSqliteIntegrationEnabled()
     ) {
+      frenchRequestIdRef.current += 1;
       setAsyncFrenchResponse(null);
       setIsFrenchSearching(false);
       return;
     }
 
     let cancelled = false;
+    const requestId = ++frenchRequestIdRef.current;
     setIsFrenchSearching(true);
-    searchFrenchStandardUnified(trimmed, { limit: 20, offset: 0 })
-      .then((res) => {
-        if (!cancelled) {
+
+    const runSearch = async () => {
+      try {
+        const res = await searchFrenchStandardUnified(trimmed, { limit: 20, offset: 0 });
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setAsyncFrenchResponse(res);
-          setIsFrenchSearching(false);
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
+      } catch (err) {
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setAsyncFrenchResponse({
             status: 'error',
             language: 'fr',
@@ -337,14 +341,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             engineSource: 'sqlite-fr',
             message: err instanceof Error ? err.message : 'Unable to search offline French dictionary.',
           });
+        }
+      } finally {
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setIsFrenchSearching(false);
         }
-      });
+      }
+    };
+
+    const debounceTimer = setTimeout(() => {
+      void runSearch();
+    }, 120);
 
     return () => {
       cancelled = true;
+      clearTimeout(debounceTimer);
     };
-  }, [dictionaryMode, sourceLang, searchQuery, frenchPackStatus.installed, frenchPackStatus.extendedInstalled]);
+  }, [
+    dictionaryMode,
+    sourceLang,
+    searchQuery,
+    frenchPackStatus.installed,
+    frenchPackStatus.extendedInstalled,
+    frenchRetryTick,
+  ]);
 
   const handleSelectSearchResult = (entry: WordEntry) => {
     if (searchQuery.trim() && onRecordSearch) {
@@ -1080,6 +1100,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
                 >
                   {copy.statuses.openLanguageLibrary}
+                </button>
+              )}
+
+              {currentStatus === 'error' && sourceLang === 'fr' && dictionaryMode === 'standard' && (
+                <button
+                  type="button"
+                  onClick={() => setFrenchRetryTick((t) => t + 1)}
+                  className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
+                >
+                  Try Again
                 </button>
               )}
 

@@ -543,6 +543,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
   const [isLoadingMoreFrench, setIsLoadingMoreFrench] = useState(false);
   const [frenchRetryTick, setFrenchRetryTick] = useState(0);
   const [strictFrenchAccents, setStrictFrenchAccents] = useState(false);
+  const frenchRequestIdRef = useRef(0);
 
   useEffect(() => {
     return frenchPackService.subscribeStatus((status) => {
@@ -574,28 +575,30 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
 
   useEffect(() => {
     if (!useFrenchSqlitePath) {
+      frenchRequestIdRef.current += 1;
       setAsyncFrenchResponse(null);
       setIsFrenchLoading(false);
       return;
     }
 
     let cancelled = false;
+    const requestId = ++frenchRequestIdRef.current;
     setIsFrenchLoading(true);
-    searchFrenchStandardUnified(query, {
-      strictDiacritics: strictFrenchAccents,
-      partOfSpeech: selectedPartOfSpeech,
-      letter: selectedLetter,
-      limit: 20,
-      offset: 0,
-    })
-      .then((res) => {
-        if (!cancelled) {
+
+    const runSearch = async () => {
+      try {
+        const res = await searchFrenchStandardUnified(query, {
+          strictDiacritics: strictFrenchAccents,
+          partOfSpeech: selectedPartOfSpeech,
+          letter: selectedLetter,
+          limit: 20,
+          offset: 0,
+        });
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setAsyncFrenchResponse(res);
-          setIsFrenchLoading(false);
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
+      } catch (err) {
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setAsyncFrenchResponse({
             status: 'error',
             language: 'fr',
@@ -604,12 +607,22 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             engineSource: 'sqlite-fr',
             message: err instanceof Error ? err.message : 'Unable to query French SQLite dictionary.',
           });
+        }
+      } finally {
+        if (!cancelled && requestId === frenchRequestIdRef.current) {
           setIsFrenchLoading(false);
         }
-      });
+      }
+    };
+
+    const delayMs = query.trim().length > 0 ? 120 : 0;
+    const timer = setTimeout(() => {
+      void runSearch();
+    }, delayMs);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
     useFrenchSqlitePath,
