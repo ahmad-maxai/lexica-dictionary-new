@@ -1,0 +1,46 @@
+{
+  "packId": "ff-lexica-schema-v4-recovery",
+  "targetLanguage": "ff",
+  "primaryOrthography": "UNESCO Bamako (1966) / NERDC Nigerian Fulfulde Latin (ɓ, ɗ, ƴ, ŋ, ɲ)",
+  "schemaVersion": 4,
+  "packVersion": "0.6.0-ff-recovery-core",
+  "datasetVersion": "2026.11-fulfulde-recovery-schema-v4",
+  "releaseTag": "prototype-ff-recovery-v0.6.0",
+  "downloadUrl": "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-ff-recovery-v0.6.0/lexica_fulfulde_core.db.gz",
+  "core": {
+    "filename": "lexica_fulfulde_core.db.gz",
+    "compressedSizeBytes": 7522,
+    "compressedSha256": "678c127b32fe3ce7a248c45945a786fb9e91ae1496c6631b274ff5cf48c94269",
+    "uncompressedSizeBytes": 81920,
+    "uncompressedSha256": "f039121c7ed20e68aa6643829c88b7bbfae46615b87f3fce8744391f83d0d785",
+    "sqliteQuickCheck": "ok"
+  },
+  "extended": {
+    "filename": "lexica_fulfulde_extended.db.gz",
+    "compressedSizeBytes": 4943,
+    "compressedSha256": "723a850a52ff32b086c2ad34993fff247a7b9c1b17725e7e6000b4d4203813dc",
+    "uncompressedSizeBytes": 32768,
+    "uncompressedSha256": "541a287f8941ae0392ce60994f7be7727ec73820d69396ecdd7a43fa9b683df2",
+    "sqliteQuickCheck": "ok"
+  },
+  "statistics": {
+    "acceptedEntries": 20,
+    "distinctHeadwords": 20,
+    "totalSenses": 20,
+    "totalWordForms": 23,
+    "entriesWithExamples": 20,
+    "definitionTypes": {
+      "bilingual_explanation": 20
+    },
+    "byVariety": {
+      "nigerian_adamawa": 16,
+      "pan_fulfulde": 3,
+      "pulaar_futa_tooro": 1
+    },
+    "byVerificationStatus": {
+      "academic_verified": 19,
+      "community_reviewed": 1
+    }
+  },
+  "buildElapsedSeconds": 2.07
+}
