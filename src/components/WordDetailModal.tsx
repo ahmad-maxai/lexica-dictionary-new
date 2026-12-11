@@ -322,6 +322,23 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                       : 'English Gloss'}
                 </span>
               )}
+              {word.sourceLang === 'ff' && word.isMonolingualSqlite && word.definitionType && (
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                    word.definitionType === 'english_gloss' || word.definitionType === 'french_gloss'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-900/40'
+                      : 'bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]'
+                  }`}
+                >
+                  {word.definitionType === 'fulfulde_monolingual'
+                    ? 'Fulfulde Def'
+                    : word.definitionType === 'bilingual_explanation'
+                      ? 'Bilingual FF/EN'
+                      : word.definitionType === 'french_gloss'
+                        ? 'French Gloss (FR)'
+                        : 'English Gloss'}
+                </span>
+              )}
             </div>
 
             {/* Dialect Pronunciation Variants (from Wiktionary IPA metadata) */}
@@ -350,17 +367,23 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
               </div>
             )}
 
-            {/* Honest English-Gloss-Only Notice for Hausa, Yoruba, Arabic & French */}
+            {/* Honest Gloss-Only & Review Notice for Hausa, Yoruba, Arabic, French & Fulfulde */}
             {(word.sourceLang === 'ha' ||
               word.sourceLang === 'yo' ||
               word.sourceLang === 'ar' ||
-              word.sourceLang === 'fr') &&
+              word.sourceLang === 'fr' ||
+              word.sourceLang === 'ff') &&
               word.isMonolingualSqlite &&
-              word.definitionType === 'english_gloss' && (
+              (word.definitionType === 'english_gloss' ||
+                (word.sourceLang === 'ff' && word.definitionType === 'french_gloss')) && (
                 <div className="mt-3 p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/40 text-[11px] text-amber-900 dark:text-amber-200">
                   {word.sourceLang === 'fr'
                     ? 'English gloss only — a French monolingual explanation is not yet available for this entry in verified open-licensed sources.'
-                    : 'English gloss only — an Arabic/vernacular monolingual explanation is not yet available for this entry in verified open-licensed sources.'}
+                    : word.sourceLang === 'ff'
+                      ? word.definitionType === 'french_gloss'
+                        ? 'French gloss only (fr.wiktionary Peul) — a Fulfulde monolingual or English explanation is not yet available for this entry (AWAITING_EXTERNAL_REVIEW).'
+                        : 'English gloss only — a Fulfulde monolingual explanation is not yet available for this entry in verified open-licensed sources (AWAITING_EXTERNAL_REVIEW).'
+                      : 'English gloss only — an Arabic/vernacular monolingual explanation is not yet available for this entry in verified open-licensed sources.'}
                 </div>
               )}
 
@@ -384,6 +407,10 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                     word.sourceLang === 'fr' &&
                     word.isMonolingualSqlite &&
                     Boolean(sense.definitionFr);
+                  const hasSplitFfEn =
+                    word.sourceLang === 'ff' &&
+                    word.isMonolingualSqlite &&
+                    Boolean(sense.definitionFf);
                   return (
                     <div
                       key={sense.id}
@@ -416,14 +443,22 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                                 ? sense.definitionAr
                                 : hasSplitFrEn
                                   ? sense.definitionFr
-                                  : sense.definition}
+                                  : hasSplitFfEn
+                                    ? sense.definitionFf
+                                    : sense.definition}
                         </span>
                       </div>
 
-                      {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn) && sense.definitionEn && (
+                      {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn || hasSplitFfEn) && sense.definitionEn && (
                         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                           <span className="font-semibold text-slate-700 dark:text-slate-300 me-1">English:</span>
                           {sense.definitionEn}
+                        </p>
+                      )}
+                      {word.sourceLang === 'ff' && sense.definitionFr && sense.definitionFr !== sense.definition && (
+                        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300 me-1">French:</span>
+                          {sense.definitionFr}
                         </p>
                       )}
 
@@ -878,6 +913,11 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                         {ver.definitionFr && (
                           <p className="text-xs text-slate-800 dark:text-slate-200">
                             <span className="font-semibold">FR:</span> {ver.definitionFr}
+                          </p>
+                        )}
+                        {ver.definitionFf && (
+                          <p className="text-xs text-slate-800 dark:text-slate-200">
+                            <span className="font-semibold">FF:</span> {ver.definitionFf}
                           </p>
                         )}
                         {ver.definitionEn && (

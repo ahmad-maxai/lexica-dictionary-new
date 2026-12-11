@@ -13,10 +13,12 @@ import { HAUSA_PACK_MANIFEST } from '../config/hausaDictionaryConfig';
 import { YORUBA_PACK_MANIFEST } from '../config/yorubaDictionaryConfig';
 import { ARABIC_PACK_MANIFEST } from '../config/arabicDictionaryConfig';
 import { FRENCH_PACK_MANIFEST } from '../config/frenchDictionaryConfig';
+import { FULFULDE_PACK_MANIFEST } from '../config/fulfuldeDictionaryConfig';
 import { hausaSqliteRepo } from '../services/hausaSqliteRepository';
 import { yorubaSqliteRepo } from '../services/yorubaSqliteRepository';
 import { arabicSqliteRepo } from '../services/arabicSqliteRepository';
 import { frenchSqliteRepo } from '../services/frenchSqliteRepository';
+import { fulfuldeSqliteRepo } from '../services/fulfuldeSqliteRepository';
 import {
   hausaConflictReviewService,
   type ConflictReviewDecision,
@@ -30,7 +32,7 @@ interface HausaAttributionAndReviewModalProps {
   onClose: () => void;
   initialTab?: 'sources' | 'conflicts';
   focusEntry?: WordEntry | null;
-  language?: 'ha' | 'yo' | 'ar' | 'fr';
+  language?: 'ha' | 'yo' | 'ar' | 'fr' | 'ff';
 }
 
 const DECISION_OPTIONS: Array<{ value: ConflictReviewDecision; label: string }> = [
@@ -58,14 +60,25 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
   const isYoruba = language === 'yo';
   const isArabic = language === 'ar';
   const isFrench = language === 'fr';
+  const isFulfulde = language === 'ff';
   const manifest = isYoruba
     ? YORUBA_PACK_MANIFEST
     : isArabic
       ? ARABIC_PACK_MANIFEST
       : isFrench
         ? FRENCH_PACK_MANIFEST
-        : HAUSA_PACK_MANIFEST;
-  const langLabel = isYoruba ? 'Yoruba' : isArabic ? 'Arabic' : isFrench ? 'French' : 'Hausa';
+        : isFulfulde
+          ? FULFULDE_PACK_MANIFEST
+          : HAUSA_PACK_MANIFEST;
+  const langLabel = isYoruba
+    ? 'Yoruba'
+    : isArabic
+      ? 'Arabic'
+      : isFrench
+        ? 'French'
+        : isFulfulde
+          ? 'Fulfulde'
+          : 'Hausa';
   const [activeTab, setActiveTab] = useState<'sources' | 'conflicts'>(initialTab);
   const [queueTotal, setQueueTotal] = useState(0);
   const [queueItems, setQueueItems] = useState<HausaConflictReviewRecord[]>([]);
@@ -94,7 +107,9 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
             ? arabicSqliteRepo.isPackActive()
             : isFrench
               ? frenchSqliteRepo.isPackActive()
-              : hausaSqliteRepo.isPackActive();
+              : isFulfulde
+                ? fulfuldeSqliteRepo.isPackActive()
+                : hausaSqliteRepo.isPackActive();
         if (repoActive) {
           const res = isYoruba
             ? await yorubaSqliteRepo.getConflictReviewQueue(40, 0)
@@ -102,7 +117,9 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
               ? await arabicSqliteRepo.getConflictReviewQueue(40, 0)
               : isFrench
                 ? await frenchSqliteRepo.getConflictReviewQueue(40, 0)
-                : await hausaSqliteRepo.getConflictReviewQueue(40, 0);
+                : isFulfulde
+                  ? await fulfuldeSqliteRepo.getConflictReviewQueue(40, 0)
+                  : await hausaSqliteRepo.getConflictReviewQueue(40, 0);
           if (!cancelled) {
             setQueueTotal(res.totalCount);
             setQueueItems(res.items);
@@ -125,7 +142,9 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
                   ? r.entryId.startsWith('ar-')
                   : isFrench
                     ? r.entryId.startsWith('fr-')
-                    : r.entryId.startsWith('ha-')
+                    : isFulfulde
+                      ? r.entryId.startsWith('ff-')
+                      : r.entryId.startsWith('ha-')
             );
           const focusRec = focusEntry ? hausaConflictReviewService.getReviewForEntry(focusEntry) : null;
           const merged = focusRec
@@ -154,7 +173,9 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
                   ? r.entryId.startsWith('ar-')
                   : isFrench
                     ? r.entryId.startsWith('fr-')
-                    : r.entryId.startsWith('ha-')
+                    : isFulfulde
+                      ? r.entryId.startsWith('ff-')
+                      : r.entryId.startsWith('ha-')
             );
           setQueueTotal(recorded.length);
           setQueueItems(recorded);
@@ -168,7 +189,7 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
     return () => {
       cancelled = true;
     };
-  }, [isOpen, activeTab, focusEntry, isYoruba, isArabic, isFrench]);
+  }, [isOpen, activeTab, focusEntry, isYoruba, isArabic, isFrench, isFulfulde]);
 
   if (!isOpen) return null;
 
@@ -223,7 +244,9 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
                   ? `${(ARABIC_PACK_MANIFEST.arabicMonolingualCount || 0).toLocaleString()} تعريف عربي · ${(ARABIC_PACK_MANIFEST.bilingualExplanationCount || 0).toLocaleString()} ثنائي اللغة · ${(ARABIC_PACK_MANIFEST.englishGlossOnlyCount || 0).toLocaleString()} English Gloss`
                   : isFrench
                     ? `${(FRENCH_PACK_MANIFEST.frenchMonolingualCount || 0).toLocaleString()} Définition FR · ${(FRENCH_PACK_MANIFEST.bilingualExplanationCount || 0).toLocaleString()} Bilingue FR/EN · ${(FRENCH_PACK_MANIFEST.englishGlossOnlyCount || 0).toLocaleString()} English Gloss`
-                    : `${(HAUSA_PACK_MANIFEST.hausaMonolingualCount || 0) + (HAUSA_PACK_MANIFEST.bilingualExplanationCount || 0)} with Hausa explanations`}
+                    : isFulfulde
+                      ? `${FULFULDE_PACK_MANIFEST.entriesWithAdlamVariant.toLocaleString()} Adlam-paired · ${FULFULDE_PACK_MANIFEST.englishGlossOnlyCount.toLocaleString()} EN Gloss · ${FULFULDE_PACK_MANIFEST.frenchGlossOnlyCount.toLocaleString()} FR Gloss · ${FULFULDE_PACK_MANIFEST.externalHumanReviewStatus}`
+                      : `${(HAUSA_PACK_MANIFEST.hausaMonolingualCount || 0) + (HAUSA_PACK_MANIFEST.bilingualExplanationCount || 0)} with Hausa explanations`}
             </p>
           </div>
           <button
@@ -277,9 +300,14 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
                 <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
                   {manifest.appVsDataLicensingNote}
                 </p>
-                {!isYoruba && !isArabic && !isFrench && (
+                {!isYoruba && !isArabic && !isFrench && !isFulfulde && (
                   <p className="text-[11px] font-medium text-[#C47248] dark:text-[#E28D70] pt-1">
                     {HAUSA_PACK_MANIFEST.kamusunHausaStatusNote}
+                  </p>
+                )}
+                {isFulfulde && (
+                  <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300 pt-1">
+                    External Human Review Status: {FULFULDE_PACK_MANIFEST.externalHumanReviewStatus} — entries marked conflict_flagged (such as A jaaraama and Ndiyam) preserve competing forms awaiting external Fulfulde linguist validation.
                   </p>
                 )}
               </div>
@@ -433,6 +461,11 @@ export const HausaAttributionAndReviewModal: React.FC<HausaAttributionAndReviewM
                             {ver.definitionFr && (
                               <p className="text-xs text-slate-800 dark:text-slate-200">
                                 <strong className="font-semibold">FR:</strong> {ver.definitionFr}
+                              </p>
+                            )}
+                            {ver.definitionFf && (
+                              <p className="text-xs text-slate-800 dark:text-slate-200">
+                                <strong className="font-semibold">FF:</strong> {ver.definitionFf}
                               </p>
                             )}
                             {ver.definitionEn && (

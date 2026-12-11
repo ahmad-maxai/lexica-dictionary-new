@@ -24,6 +24,9 @@ import { searchArabicStandardUnified } from '../services/arabicSearchCoordinator
 import { isFrenchSqliteIntegrationEnabled } from '../config/frenchDictionaryConfig';
 import { frenchPackService, type FrenchPackStatus } from '../services/frenchPackService';
 import { searchFrenchStandardUnified } from '../services/frenchSearchCoordinator';
+import { isFulfuldeSqliteIntegrationEnabled } from '../config/fulfuldeDictionaryConfig';
+import { fulfuldePackService, type FulfuldePackStatus } from '../services/fulfuldePackService';
+import { searchFulfuldeStandardUnified } from '../services/fulfuldeSearchCoordinator';
 import { audioService } from '../services/audioService';
 import { SearchInputField } from './SearchInputField';
 import {
@@ -118,6 +121,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [frenchRetryTick, setFrenchRetryTick] = useState(0);
   const frenchRequestIdRef = useRef(0);
 
+  const [fulfuldePackStatus, setFulfuldePackStatus] = useState<FulfuldePackStatus>(() =>
+    fulfuldePackService.getCachedStatus()
+  );
+  const [asyncFulfuldeResponse, setAsyncFulfuldeResponse] = useState<StandardSearchResponse | null>(null);
+  const [isFulfuldeSearching, setIsFulfuldeSearching] = useState(false);
+  const [fulfuldeRetryTick, setFulfuldeRetryTick] = useState(0);
+  const fulfuldeRequestIdRef = useRef(0);
+
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus((status) => {
       setEnglishPackStatus(status);
@@ -134,12 +145,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const unsubFr = frenchPackService.subscribeStatus((status) => {
       setFrenchPackStatus(status);
     });
+    const unsubFf = fulfuldePackService.subscribeStatus((status) => {
+      setFulfuldePackStatus(status);
+    });
     return () => {
       unsubEn();
       unsubHa();
       unsubYo();
       unsubAr();
       unsubFr();
+      unsubFf();
     };
   }, []);
 
@@ -366,6 +381,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     frenchRetryTick,
   ]);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (
+      dictionaryMode !== 'standard' ||
+      sourceLang !== 'ff' ||
+      !trimmed ||
+      !isFulfuldeSqliteIntegrationEnabled()
+    ) {
+      fulfuldeRequestIdRef.current += 1;
+      setAsyncFulfuldeResponse(null);
+      setIsFulfuldeSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const requestId = ++fulfuldeRequestIdRef.current;
+    setIsFulfuldeSearching(true);
+
+    const runSearch = async () => {
+      try {
+        const res = await searchFulfuldeStandardUnified(trimmed, { limit: 20, offset: 0 });
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setAsyncFulfuldeResponse(res);
+        }
+      } catch (err) {
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setAsyncFulfuldeResponse({
+            status: 'error',
+            language: 'ff',
+            query: trimmed,
+            results: [],
+            engineSource: 'sqlite-ff',
+            message: err instanceof Error ? err.message : 'Unable to search offline Fulfulde dictionary.',
+          });
+        }
+      } finally {
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setIsFulfuldeSearching(false);
+        }
+      }
+    };
+
+    const debounceTimer = setTimeout(() => {
+      void runSearch();
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimer);
+    };
+  }, [
+    dictionaryMode,
+    sourceLang,
+    searchQuery,
+    fulfuldePackStatus.installed,
+    fulfuldePackStatus.extendedInstalled,
+    fulfuldeRetryTick,
+  ]);
+
   const handleSelectSearchResult = (entry: WordEntry) => {
     if (searchQuery.trim() && onRecordSearch) {
       onRecordSearch(searchQuery.trim());
@@ -410,6 +484,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (sourceLang === 'yo' && isYorubaSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null;
+    if (sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()) return null;
     return dictionaryDb.searchStandard(searchQuery.trim(), sourceLang);
   }, [dictionaryMode, searchQuery, sourceLang]);
 
@@ -424,6 +499,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       ? asyncArabicResponse
       : dictionaryMode === 'standard' && sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()
       ? asyncFrenchResponse
+      : dictionaryMode === 'standard' && sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()
+      ? asyncFulfuldeResponse
       : syncStandardResponse;
 
   // Engine 2: Multilingual Search
@@ -724,7 +801,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 (standardResponse?.engineSource === 'sqlite-ha' ||
                   standardResponse?.engineSource === 'sqlite-yo' ||
                   standardResponse?.engineSource === 'sqlite-ar' ||
-                  standardResponse?.engineSource === 'sqlite-fr') && (
+                  standardResponse?.engineSource === 'sqlite-fr' ||
+                  standardResponse?.engineSource === 'sqlite-ff') && (
                 <span className="ms-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
                   {standardResponse.engineSource === 'sqlite-yo'
                     ? 'Yoruba SQLite'
@@ -732,7 +810,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       ? 'Arabic SQLite'
                       : standardResponse.engineSource === 'sqlite-fr'
                         ? 'French SQLite'
-                        : 'Hausa SQLite'}
+                        : standardResponse.engineSource === 'sqlite-ff'
+                          ? 'Fulfulde SQLite'
+                          : 'Hausa SQLite'}
                 </span>
               )}
               {dictionaryMode === 'standard' && standardResponse?.engineSource === 'web-preview-fallback' && (
@@ -825,6 +905,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                               entry.sourceLang === 'fr' &&
                               entry.isMonolingualSqlite &&
                               Boolean(sense.definitionFr);
+                            const hasSplitFfEn =
+                              entry.sourceLang === 'ff' &&
+                              entry.isMonolingualSqlite &&
+                              Boolean(sense.definitionFf);
                             const primarySplitText = hasSplitHaEn
                               ? sense.definitionHa
                               : hasSplitYoEn
@@ -833,7 +917,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   ? sense.definitionAr
                                   : hasSplitFrEn
                                     ? sense.definitionFr
-                                    : sense.definition;
+                                    : hasSplitFfEn
+                                      ? sense.definitionFf
+                                      : sense.definition;
                             return (
                               <div key={sense.id} className="space-y-0.5">
                                 <p
@@ -849,10 +935,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                   )}
                                   {primarySplitText}
                                 </p>
-                                {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn) && sense.definitionEn && (
+                                {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn || hasSplitFfEn) && sense.definitionEn && (
                                   <p className="text-xs text-slate-500 dark:text-slate-400">
                                     <span className="font-semibold text-slate-600 dark:text-slate-300 me-1">EN:</span>
                                     {sense.definitionEn}
+                                  </p>
+                                )}
+                                {entry.sourceLang === 'ff' && sense.definitionFr && sense.definitionFr !== sense.definition && (
+                                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    <span className="font-semibold text-slate-600 dark:text-slate-300 me-1">FR:</span>
+                                    {sense.definitionFr}
                                   </p>
                                 )}
                               </div>
@@ -1054,7 +1146,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           )}
 
-          {(isEnglishSearching || isHausaSearching || isYorubaSearching || isArabicSearching || isFrenchSearching) && activeResultCount === 0 && (
+          {(isEnglishSearching || isHausaSearching || isYorubaSearching || isArabicSearching || isFrenchSearching || isFulfuldeSearching) && activeResultCount === 0 && (
             <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               {isHausaSearching
                 ? 'Searching Hausa dictionary...'
@@ -1064,12 +1156,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     ? 'Searching Arabic dictionary...'
                     : isFrenchSearching
                       ? 'Searching French dictionary...'
-                      : 'Searching English dictionary...'}
+                      : isFulfuldeSearching
+                        ? 'Searching Fulfulde dictionary...'
+                        : 'Searching English dictionary...'}
             </div>
           )}
 
           {/* EXPLICIT EMPTY / ERROR STATES */}
-          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && !isArabicSearching && !isFrenchSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
+          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && !isArabicSearching && !isFrenchSearching && !isFulfuldeSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
             <div className="py-8 px-4 text-center rounded-2xl bg-white dark:bg-[#15231D] border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
               {currentStatus === 'language_not_installed' || currentStatus === 'error' ? (
                 <AlertCircle className="w-7 h-7 text-[#C47248] mx-auto" />
@@ -1084,7 +1178,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
                   {currentStatus === 'language_not_installed' &&
-                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo' || sourceLang === 'ar' || sourceLang === 'fr') &&
+                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo' || sourceLang === 'ar' || sourceLang === 'fr' || sourceLang === 'ff') &&
                   standardResponse?.message
                     ? standardResponse.message
                     : currentStatus === 'error' && standardResponse?.message
@@ -1103,10 +1197,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
               )}
 
-              {currentStatus === 'error' && sourceLang === 'fr' && dictionaryMode === 'standard' && (
+              {currentStatus === 'error' && (sourceLang === 'fr' || sourceLang === 'ff') && dictionaryMode === 'standard' && (
                 <button
                   type="button"
-                  onClick={() => setFrenchRetryTick((t) => t + 1)}
+                  onClick={() =>
+                    sourceLang === 'fr'
+                      ? setFrenchRetryTick((t) => t + 1)
+                      : setFulfuldeRetryTick((t) => t + 1)
+                  }
                   className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
                 >
                   Try Again

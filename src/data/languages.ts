@@ -94,7 +94,8 @@ export const LANGUAGES: Record<LanguageCode, LanguageMeta> = {
     lightSurfaceColor: '#EDF5F1',
     darkSurfaceColor: '#142921',
     dialects: [
-      { id: 'ff-adamawa', name: 'Adamawa Fulfulde', region: 'Nigeria & Northern Cameroon', isStandard: true },
+      { id: 'ff-adamawa', name: 'Adamawa Fulfulde', region: 'Northeastern Nigeria & Northern Cameroon', isStandard: true },
+      { id: 'ff-sokoto', name: 'Central-Eastern Nigerian Fulfulde', region: 'Sokoto, Gombe & Kano' },
       { id: 'ff-maasina', name: 'Maasina Fulfulde', region: 'Inland Niger Delta, Mali' },
       { id: 'ff-futa-jallon', name: 'Pular (Futa Jallon)', region: 'Highlands of Guinea' },
       { id: 'ff-futa-tooro', name: 'Pulaar (Futa Tooro)', region: 'Senegal River Valley' },
@@ -106,7 +107,7 @@ export const LANGUAGES: Record<LanguageCode, LanguageMeta> = {
       transcription: '/a d͡ʒaːraːma/',
       meaning: 'Traditional Fulani greeting: Peace and welcome to you.',
     },
-    specialChars: ['ɓ', 'ɗ', 'ŋ', 'ɲ', 'ƴ', 'Ɓ', 'Ɗ', 'Ŋ', 'Ɲ', 'Ƴ', 'aa', 'ee', 'ii', 'oo', 'uu'],
+    specialChars: ['ɓ', 'ɗ', 'ƴ', 'ŋ', 'ɲ', 'ñ', 'Ɓ', 'Ɗ', 'Ƴ', 'Ŋ', 'Ɲ', 'Ñ', '’'],
   },
   ar: {
     code: 'ar',

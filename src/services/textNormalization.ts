@@ -129,6 +129,31 @@ export class TextNormalization {
   }
 
   /**
+   * Normalizes Fulfulde (Bamako/NERDC & Pulaar/Pular) orthography:
+   * - exactLower: NFC lowercase preserving hooked letters (ɓ, ɗ, ƴ, ŋ, ɲ, ñ) and doubled vowel length
+   * - folded: folds hooked letters, Czech ď/đ artifacts, ñ/ɲ->ny, accents, and apostrophes to ASCII keys
+   * - compact: additionally removes hyphens and whitespace
+   */
+  public static normalizeFulfulde(text: string): { exactLower: string; folded: string; compact: string } {
+    if (!text) return { exactLower: '', folded: '', compact: '' };
+    const exactLower = text.normalize('NFC').toLowerCase().trim();
+    const folded = exactLower
+      .replace(/[ɓ]/g, 'b')
+      .replace(/[ɗďđ]/g, 'd')
+      .replace(/[ƴ]/g, 'y')
+      .replace(/[ŋ]/g, 'n')
+      .replace(/[ɲñ]/g, 'ny')
+      .replace(/['’ʼ‘`]/g, '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .normalize('NFC')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const compact = folded.replace(/[\-\s]/g, '');
+    return { exactLower, folded, compact };
+  }
+
+  /**
    * Checks whether a candidate string contains query as a whole word (boundary-safe).
    */
   public static containsWholeWord(text: string | null | undefined, query: string): boolean {

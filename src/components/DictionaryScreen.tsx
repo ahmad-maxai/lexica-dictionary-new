@@ -28,6 +28,10 @@ import { FRENCH_PACK_MANIFEST, isFrenchSqliteIntegrationEnabled } from '../confi
 import { frenchPackService, type FrenchPackStatus } from '../services/frenchPackService';
 import { frenchSqliteRepo } from '../services/frenchSqliteRepository';
 import { searchFrenchStandardUnified } from '../services/frenchSearchCoordinator';
+import { FULFULDE_PACK_MANIFEST, isFulfuldeSqliteIntegrationEnabled } from '../config/fulfuldeDictionaryConfig';
+import { fulfuldePackService, type FulfuldePackStatus } from '../services/fulfuldePackService';
+import { fulfuldeSqliteRepo } from '../services/fulfuldeSqliteRepository';
+import { searchFulfuldeStandardUnified } from '../services/fulfuldeSearchCoordinator';
 import {
   getUiCopy,
   formatText,
@@ -94,6 +98,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
   const [yorubaAvailableLetters, setYorubaAvailableLetters] = useState<string[] | null>(null);
   const [arabicAvailableLetters, setArabicAvailableLetters] = useState<string[] | null>(null);
   const [frenchAvailableLetters, setFrenchAvailableLetters] = useState<string[] | null>(null);
+  const [fulfuldeAvailableLetters, setFulfuldeAvailableLetters] = useState<string[] | null>(null);
   const [isEnglishLoading, setIsEnglishLoading] = useState(false);
   const [isLoadingMoreEnglish, setIsLoadingMoreEnglish] = useState(false);
   const [englishRetryTick, setEnglishRetryTick] = useState(0);
@@ -662,6 +667,133 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     }
   };
 
+  const [fulfuldePackStatus, setFulfuldePackStatus] = useState<FulfuldePackStatus>(() =>
+    fulfuldePackService.getCachedStatus()
+  );
+  const [asyncFulfuldeResponse, setAsyncFulfuldeResponse] = useState<StandardSearchResponse | null>(null);
+  const [isFulfuldeLoading, setIsFulfuldeLoading] = useState(false);
+  const [isLoadingMoreFulfulde, setIsLoadingMoreFulfulde] = useState(false);
+  const [fulfuldeRetryTick, setFulfuldeRetryTick] = useState(0);
+  const [strictFulfuldeOrthography, setStrictFulfuldeOrthography] = useState(false);
+  const fulfuldeRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return fulfuldePackService.subscribeStatus((status) => {
+      setFulfuldePackStatus(status);
+    });
+  }, []);
+
+  const useFulfuldeSqlitePath =
+    dictionaryMode === 'standard' && sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled();
+
+  useEffect(() => {
+    if (!useFulfuldeSqlitePath || !fulfuldeSqliteRepo.isPackActive()) {
+      setFulfuldeAvailableLetters(null);
+      return;
+    }
+    let cancelled = false;
+    fulfuldeSqliteRepo
+      .getAvailableLetters()
+      .then((letters) => {
+        if (!cancelled && letters.length > 0) setFulfuldeAvailableLetters(letters);
+      })
+      .catch(() => {
+        if (!cancelled) setFulfuldeAvailableLetters(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useFulfuldeSqlitePath, fulfuldePackStatus.installed]);
+
+  useEffect(() => {
+    if (!useFulfuldeSqlitePath) {
+      fulfuldeRequestIdRef.current += 1;
+      setAsyncFulfuldeResponse(null);
+      setIsFulfuldeLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const requestId = ++fulfuldeRequestIdRef.current;
+    setIsFulfuldeLoading(true);
+
+    const runSearch = async () => {
+      try {
+        const res = await searchFulfuldeStandardUnified(query, {
+          strictDiacritics: strictFulfuldeOrthography,
+          partOfSpeech: selectedPartOfSpeech,
+          letter: selectedLetter,
+          limit: 20,
+          offset: 0,
+        });
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setAsyncFulfuldeResponse(res);
+        }
+      } catch (err) {
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setAsyncFulfuldeResponse({
+            status: 'error',
+            language: 'ff',
+            query,
+            results: [],
+            engineSource: 'sqlite-ff',
+            message: err instanceof Error ? err.message : 'Unable to query Fulfulde SQLite dictionary.',
+          });
+        }
+      } finally {
+        if (!cancelled && requestId === fulfuldeRequestIdRef.current) {
+          setIsFulfuldeLoading(false);
+        }
+      }
+    };
+
+    const delayMs = query.trim().length > 0 ? 120 : 0;
+    const timer = setTimeout(() => {
+      void runSearch();
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    useFulfuldeSqlitePath,
+    query,
+    strictFulfuldeOrthography,
+    selectedPartOfSpeech,
+    selectedLetter,
+    fulfuldePackStatus.installed,
+    fulfuldePackStatus.extendedInstalled,
+    fulfuldeRetryTick,
+  ]);
+
+  const handleLoadMoreFulfulde = async () => {
+    if (!asyncFulfuldeResponse?.hasMore || isLoadingMoreFulfulde) return;
+    setIsLoadingMoreFulfulde(true);
+    try {
+      const nextOffset = asyncFulfuldeResponse.results.length;
+      const nextPage = await searchFulfuldeStandardUnified(query, {
+        strictDiacritics: strictFulfuldeOrthography,
+        partOfSpeech: selectedPartOfSpeech,
+        letter: selectedLetter,
+        limit: 20,
+        offset: nextOffset,
+      });
+      setAsyncFulfuldeResponse((prev) => {
+        if (!prev) return nextPage;
+        const existingIds = new Set(prev.results.map((r) => r.entry.id));
+        const merged = [...prev.results, ...nextPage.results.filter((r) => !existingIds.has(r.entry.id))];
+        return {
+          ...nextPage,
+          results: merged,
+          hasMore: nextPage.hasMore,
+        };
+      });
+    } finally {
+      setIsLoadingMoreFulfulde(false);
+    }
+  };
+
   useEffect(() => {
     if (initialQuery) {
       setQuery(initialQuery);
@@ -742,6 +874,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     if (useFrenchSqlitePath && frenchAvailableLetters && frenchAvailableLetters.length > 0) {
       return frenchAvailableLetters;
     }
+    if (useFulfuldeSqlitePath && fulfuldeAvailableLetters && fulfuldeAvailableLetters.length > 0) {
+      return fulfuldeAvailableLetters;
+    }
     const entries = dictionaryDb.getEntriesByLanguage(sourceLang);
     const letters = new Set<string>();
     for (const e of entries) {
@@ -764,6 +899,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     arabicAvailableLetters,
     useFrenchSqlitePath,
     frenchAvailableLetters,
+    useFulfuldeSqlitePath,
+    fulfuldeAvailableLetters,
   ]);
 
   const syncStandardResponse: StandardSearchResponse | null = useMemo(() => {
@@ -773,6 +910,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     if (sourceLang === 'yo' && isYorubaSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null;
+    if (sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()) return null;
     return dictionaryDb.searchStandard(query, sourceLang, {
       partOfSpeech: selectedPartOfSpeech,
       letter: selectedLetter,
@@ -784,7 +922,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     useHausaSqlitePath ? asyncHausaResponse :
     useYorubaSqlitePath ? asyncYorubaResponse :
     useArabicSqlitePath ? asyncArabicResponse :
-    useFrenchSqlitePath ? asyncFrenchResponse : syncStandardResponse;
+    useFrenchSqlitePath ? asyncFrenchResponse :
+    useFulfuldeSqlitePath ? asyncFulfuldeResponse : syncStandardResponse;
 
   const multilingualResponse: MultilingualSearchResponse | null = useMemo(() => {
     if (dictionaryMode !== 'multilingual') return null;
@@ -1115,12 +1254,27 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                 {strictFrenchAccents ? 'Exact accents' : 'Flexible accents'}
               </button>
             )}
+            {useFulfuldeSqlitePath && (
+              <button
+                type="button"
+                onClick={() => setStrictFulfuldeOrthography((prev) => !prev)}
+                className={`text-[10px] font-semibold px-2 py-1 rounded-lg border transition-colors cursor-pointer ${
+                  strictFulfuldeOrthography
+                    ? 'bg-[#1B382B] text-white border-[#1B382B]'
+                    : 'bg-white dark:bg-[#162720] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                }`}
+                title="Toggle exact Fulfulde hooked-letter matching vs ASCII-flexible search"
+              >
+                {strictFulfuldeOrthography ? 'Exact hooked/accents' : 'Flexible orthography'}
+              </button>
+            )}
             {dictionaryMode === 'standard' &&
               (standardResponse?.engineSource === 'sqlite-en' ||
                 standardResponse?.engineSource === 'sqlite-ha' ||
                 standardResponse?.engineSource === 'sqlite-yo' ||
                 standardResponse?.engineSource === 'sqlite-ar' ||
-                standardResponse?.engineSource === 'sqlite-fr') && (
+                standardResponse?.engineSource === 'sqlite-fr' ||
+                standardResponse?.engineSource === 'sqlite-ff') && (
               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
                 {standardResponse.engineSource === 'sqlite-en' ? 'Wiktionary' : 'Open Lexicon · SQLite'}
               </span>
@@ -1214,13 +1368,19 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                         {(entry.sourceLang === 'ha' ||
                           entry.sourceLang === 'yo' ||
                           entry.sourceLang === 'ar' ||
-                          entry.sourceLang === 'fr') &&
+                          entry.sourceLang === 'fr' ||
+                          entry.sourceLang === 'ff') &&
                           entry.definitionType === 'english_gloss' && (
                           <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
                             English gloss only
                           </span>
                         )}
-                        {entry.sourceLang === 'fr' && entry.genderOrClass && (
+                        {entry.sourceLang === 'ff' && entry.definitionType === 'french_gloss' && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
+                            French gloss (FR)
+                          </span>
+                        )}
+                        {(entry.sourceLang === 'fr' || entry.sourceLang === 'ff') && entry.genderOrClass && (
                           <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                             {entry.genderOrClass}
                           </span>
@@ -1233,7 +1393,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                         {(entry.sourceLang === 'ha' ||
                           entry.sourceLang === 'yo' ||
                           entry.sourceLang === 'ar' ||
-                          entry.sourceLang === 'fr') &&
+                          entry.sourceLang === 'fr' ||
+                          entry.sourceLang === 'ff') &&
                           entry.hasConflict && (
                           <span className="text-[10px] font-medium text-[#C47248] dark:text-[#E28D70]">
                             · Review flagged
@@ -1278,6 +1439,10 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                             entry.sourceLang === 'fr' &&
                             entry.isMonolingualSqlite &&
                             Boolean(sense.definitionFr);
+                          const hasSplitFfEn =
+                            entry.sourceLang === 'ff' &&
+                            entry.isMonolingualSqlite &&
+                            Boolean(sense.definitionFf);
                           const primarySplitText = hasSplitHaEn
                             ? sense.definitionHa
                             : hasSplitYoEn
@@ -1286,7 +1451,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                                 ? sense.definitionAr
                                 : hasSplitFrEn
                                   ? sense.definitionFr
-                                  : sense.definition;
+                                  : hasSplitFfEn
+                                    ? sense.definitionFf
+                                    : sense.definition;
                           return (
                             <div key={sense.id} className="space-y-0.5">
                               <p
@@ -1302,10 +1469,16 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                                 )}
                                 {primarySplitText}
                               </p>
-                              {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn) && sense.definitionEn && (
+                              {(hasSplitHaEn || hasSplitYoEn || hasSplitArEn || hasSplitFrEn || hasSplitFfEn) && sense.definitionEn && (
                                 <p className="text-xs text-slate-500 dark:text-slate-400">
                                   <span className="font-semibold text-slate-600 dark:text-slate-300 me-1">EN:</span>
                                   {sense.definitionEn}
+                                </p>
+                              )}
+                              {entry.sourceLang === 'ff' && sense.definitionFr && sense.definitionFr !== sense.definition && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  <span className="font-semibold text-slate-600 dark:text-slate-300 me-1">FR:</span>
+                                  {sense.definitionFr}
                                 </p>
                               )}
                             </div>
@@ -1314,9 +1487,11 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                         {(entry.sourceLang === 'ha' ||
                           entry.sourceLang === 'yo' ||
                           entry.sourceLang === 'ar' ||
-                          entry.sourceLang === 'fr') &&
+                          entry.sourceLang === 'fr' ||
+                          entry.sourceLang === 'ff') &&
                           entry.isMonolingualSqlite &&
-                          entry.definitionType === 'english_gloss' && (
+                          (entry.definitionType === 'english_gloss' ||
+                            (entry.sourceLang === 'ff' && entry.definitionType === 'french_gloss')) && (
                             <p className="text-[11px] italic text-slate-500 dark:text-slate-400">
                               {entry.sourceLang === 'yo'
                                 ? 'English translation only — verified Yoruba explanation unavailable.'
@@ -1324,7 +1499,11 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                                   ? 'English translation only — verified Arabic explanation unavailable.'
                                   : entry.sourceLang === 'fr'
                                     ? 'English translation only — verified French explanation unavailable.'
-                                    : 'English translation only — verified Hausa explanation unavailable.'}
+                                    : entry.sourceLang === 'ff'
+                                      ? entry.definitionType === 'french_gloss'
+                                        ? 'French gloss only (fr.wiktionary Peul) — AWAITING_EXTERNAL_REVIEW.'
+                                        : 'English gloss only — verified Fulfulde explanation unavailable (AWAITING_EXTERNAL_REVIEW).'
+                                      : 'English translation only — verified Hausa explanation unavailable.'}
                             </p>
                           )}
                       </div>
@@ -1539,7 +1718,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
               standardResponse?.engineSource === 'sqlite-ha' ||
               standardResponse?.engineSource === 'sqlite-yo' ||
               standardResponse?.engineSource === 'sqlite-ar' ||
-              standardResponse?.engineSource === 'sqlite-fr') &&
+              standardResponse?.engineSource === 'sqlite-fr' ||
+              standardResponse?.engineSource === 'sqlite-ff') &&
             standardResponse.hasMore && (
               <div className="pt-2 flex justify-center">
                 <button
@@ -1549,7 +1729,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                     isLoadingMoreHausa ||
                     isLoadingMoreYoruba ||
                     isLoadingMoreArabic ||
-                    isLoadingMoreFrench
+                    isLoadingMoreFrench ||
+                    isLoadingMoreFulfulde
                   }
                   onClick={
                     standardResponse?.engineSource === 'sqlite-en'
@@ -1560,7 +1741,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                           ? handleLoadMoreYoruba
                           : standardResponse?.engineSource === 'sqlite-ar'
                             ? handleLoadMoreArabic
-                            : handleLoadMoreFrench
+                            : standardResponse?.engineSource === 'sqlite-fr'
+                              ? handleLoadMoreFrench
+                              : handleLoadMoreFulfulde
                   }
                   className="px-5 py-2.5 rounded-xl bg-white dark:bg-[#15231D] border border-slate-200 dark:border-slate-700 hover:border-[#204031] dark:hover:border-[#7E9E88] text-xs font-semibold text-[#204031] dark:text-[#7E9E88] shadow-xs cursor-pointer transition-all disabled:opacity-60"
                 >
@@ -1568,7 +1751,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                   isLoadingMoreHausa ||
                   isLoadingMoreYoruba ||
                   isLoadingMoreArabic ||
-                  isLoadingMoreFrench
+                  isLoadingMoreFrench ||
+                  isLoadingMoreFulfulde
                     ? 'Loading more entries...'
                     : `Load more (${standardResponse.results.length.toLocaleString()} of ${(standardResponse.totalCount || 0).toLocaleString()})`}
                 </button>
@@ -1579,7 +1763,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             (isHausaLoading && useHausaSqlitePath) ||
             (isYorubaLoading && useYorubaSqlitePath) ||
             (isArabicLoading && useArabicSqlitePath) ||
-            (isFrenchLoading && useFrenchSqlitePath)) &&
+            (isFrenchLoading && useFrenchSqlitePath) ||
+            (isFulfuldeLoading && useFulfuldeSqlitePath)) &&
             activeCount === 0 && (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               {useHausaSqlitePath
@@ -1590,7 +1775,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                     ? 'Querying offline Arabic dictionary...'
                     : useFrenchSqlitePath
                       ? 'Querying offline French dictionary...'
-                      : 'Querying offline English dictionary...'}
+                      : useFulfuldeSqlitePath
+                        ? 'Querying offline Fulfulde dictionary...'
+                        : 'Querying offline English dictionary...'}
             </div>
           )}
 
@@ -1600,6 +1787,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             !isYorubaLoading &&
             !isArabicLoading &&
             !isFrenchLoading &&
+            !isFulfuldeLoading &&
             activeCount === 0 && (
             <div className="py-12 px-4 text-center rounded-2xl bg-white dark:bg-[#15231D] border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
               {activeStatus === 'language_not_installed' || activeStatus === 'error' ? (
@@ -1619,7 +1807,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                     sourceLang === 'ha' ||
                     sourceLang === 'yo' ||
                     sourceLang === 'ar' ||
-                    sourceLang === 'fr') &&
+                    sourceLang === 'fr' ||
+                    sourceLang === 'ff') &&
                   standardResponse?.message
                     ? standardResponse.message
                     : activeStatus === 'error' && standardResponse?.message
@@ -1644,7 +1833,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                           ? `Install Arabic Pack (${(ARABIC_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB)`
                           : sourceLang === 'fr' && frenchPackService.isNativeAndroid()
                             ? `Install French Pack (${(FRENCH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB)`
-                            : copy.statuses.openLanguageLibrary}
+                            : sourceLang === 'ff' && fulfuldePackService.isNativeAndroid()
+                              ? `Install Fulfulde Pack (${(FULFULDE_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB)`
+                              : copy.statuses.openLanguageLibrary}
                 </button>
               )}
 
@@ -1653,7 +1844,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                   useHausaSqlitePath ||
                   useYorubaSqlitePath ||
                   useArabicSqlitePath ||
-                  useFrenchSqlitePath) && (
+                  useFrenchSqlitePath ||
+                  useFulfuldeSqlitePath) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -1665,7 +1857,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                           ? setArabicRetryTick((t) => t + 1)
                           : useFrenchSqlitePath
                             ? setFrenchRetryTick((t) => t + 1)
-                            : setEnglishRetryTick((t) => t + 1)
+                            : useFulfuldeSqlitePath
+                              ? setFulfuldeRetryTick((t) => t + 1)
+                              : setEnglishRetryTick((t) => t + 1)
                   }
                   className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
                 >

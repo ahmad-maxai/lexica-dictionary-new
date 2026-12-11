@@ -37,6 +37,13 @@ import {
   type FrenchBenchmarkReport,
   type FrenchInstalledStats,
 } from '../services/frenchSqliteRepository';
+import { FULFULDE_PACK_MANIFEST, isFulfuldeSqliteIntegrationEnabled } from '../config/fulfuldeDictionaryConfig';
+import { fulfuldePackService, type FulfuldePackStatus } from '../services/fulfuldePackService';
+import {
+  fulfuldeSqliteRepo,
+  type FulfuldeBenchmarkReport,
+  type FulfuldeInstalledStats,
+} from '../services/fulfuldeSqliteRepository';
 import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
 import {
   getUiCopy,
@@ -141,8 +148,21 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [isRunningFrenchBenchmark, setIsRunningFrenchBenchmark] = useState(false);
   const [isFrenchExtendedBusy, setIsFrenchExtendedBusy] = useState(false);
 
+  const [fulfuldeStatus, setFulfuldeStatus] = useState<FulfuldePackStatus>(() =>
+    fulfuldePackService.getCachedStatus()
+  );
+  const [fulfuldeProgress, setFulfuldeProgress] = useState<PackInstallProgress>(() =>
+    fulfuldePackService.getCachedProgress()
+  );
+  const [fulfuldeLiveStats, setFulfuldeLiveStats] = useState<FulfuldeInstalledStats | null>(null);
+  const [fulfuldeActionError, setFulfuldeActionError] = useState<string | null>(null);
+  const [fulfuldeVerifyMsg, setFulfuldeVerifyMsg] = useState<string | null>(null);
+  const [fulfuldeBenchmarkReport, setFulfuldeBenchmarkReport] = useState<FulfuldeBenchmarkReport | null>(null);
+  const [isRunningFulfuldeBenchmark, setIsRunningFulfuldeBenchmark] = useState(false);
+  const [isFulfuldeExtendedBusy, setIsFulfuldeExtendedBusy] = useState(false);
+
   const [attributionModalState, setAttributionModalState] = useState<{
-    lang: 'ha' | 'yo' | 'ar' | 'fr';
+    lang: 'ha' | 'yo' | 'ar' | 'fr' | 'ff';
     tab: 'sources' | 'conflicts';
   } | null>(null);
 
@@ -164,11 +184,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     const unsubProgressAr = arabicPackService.subscribeProgress(setArabicProgress);
     const unsubStatusFr = frenchPackService.subscribeStatus(setFrenchStatus);
     const unsubProgressFr = frenchPackService.subscribeProgress(setFrenchProgress);
+    const unsubStatusFf = fulfuldePackService.subscribeStatus(setFulfuldeStatus);
+    const unsubProgressFf = fulfuldePackService.subscribeProgress(setFulfuldeProgress);
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
     void arabicPackService.refreshStatus();
     void frenchPackService.refreshStatus();
+    void fulfuldePackService.refreshStatus();
     return () => {
       unsubStatusEn();
       unsubProgressEn();
@@ -180,6 +203,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       unsubProgressAr();
       unsubStatusFr();
       unsubProgressFr();
+      unsubStatusFf();
+      unsubProgressFf();
     };
   }, []);
 
@@ -240,6 +265,25 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     };
   }, [frenchStatus.installed, frenchStatus.extendedInstalled, frenchStatus.dbPath]);
 
+  useEffect(() => {
+    if (!fulfuldeStatus.installed || !fulfuldeSqliteRepo.isPackActive()) {
+      setFulfuldeLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    fulfuldeSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setFulfuldeLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setFulfuldeLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fulfuldeStatus.installed, fulfuldeStatus.extendedInstalled, fulfuldeStatus.dbPath]);
+
   const copy = getUiCopy(interfaceLang);
   const content = getContentCopy(interfaceLang);
 
@@ -249,12 +293,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const sqliteYoEnabled = isYorubaSqliteIntegrationEnabled();
   const sqliteArEnabled = isArabicSqliteIntegrationEnabled();
   const sqliteFrEnabled = isFrenchSqliteIntegrationEnabled();
+  const sqliteFfEnabled = isFulfuldeSqliteIntegrationEnabled();
   const isNativeAndroid = englishPackService.isNativeAndroid();
   const useSqliteEnglishCard = sqliteEnEnabled && (isNativeAndroid || englishStatus.installed);
   const useSqliteHausaCard = sqliteHaEnabled && (isNativeAndroid || hausaStatus.installed);
   const useSqliteYorubaCard = sqliteYoEnabled && (isNativeAndroid || yorubaStatus.installed);
   const useSqliteArabicCard = sqliteArEnabled && (isNativeAndroid || arabicStatus.installed);
   const useSqliteFrenchCard = sqliteFrEnabled && (isNativeAndroid || frenchStatus.installed);
+  const useSqliteFulfuldeCard = sqliteFfEnabled && (isNativeAndroid || fulfuldeStatus.installed);
 
   const totalInstalledBytes = Object.values(liveStats).reduce((sum, stat) => {
     if (stat.code === 'en' && useSqliteEnglishCard) {
@@ -288,6 +334,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (frenchStatus.extendedInstalled ? frenchStatus.extendedDbSizeBytes || 0 : 0)
         : sum;
     }
+    if (stat.code === 'ff' && useSqliteFulfuldeCard) {
+      return fulfuldeStatus.installed
+        ? sum +
+            (fulfuldeStatus.dbSizeBytes || FULFULDE_PACK_MANIFEST.uncompressedSizeBytes) +
+            (fulfuldeStatus.extendedInstalled ? fulfuldeStatus.extendedDbSizeBytes || 0 : 0)
+        : sum;
+    }
     return stat.isInstalled ? sum + stat.actualSizeBytes : sum;
   }, 0);
   const totalInstalledMb = totalInstalledBytes / (1024 * 1024);
@@ -307,6 +360,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
     if (s.code === 'fr' && useSqliteFrenchCard) {
       return frenchStatus.installed;
+    }
+    if (s.code === 'ff' && useSqliteFulfuldeCard) {
+      return fulfuldeStatus.installed;
     }
     return s.isInstalled;
   }).length;
@@ -335,6 +391,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     if (s.code === 'fr' && useSqliteFrenchCard) {
       return frenchStatus.installed
         ? sum + (frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries)
+        : sum;
+    }
+    if (s.code === 'ff' && useSqliteFulfuldeCard) {
+      return fulfuldeStatus.installed
+        ? sum + (fulfuldeLiveStats?.acceptedEntries ?? fulfuldeStatus.acceptedEntries)
         : sum;
     }
     return sum + s.loadedEntriesCount;
@@ -813,6 +874,112 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
   };
 
+  const handleInstallOrResumeFulfulde = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    setDownloadingCode('ff');
+    try {
+      await fulfuldePackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setFulfuldeActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Fulfulde SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveFulfulde = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    setFulfuldeBenchmarkReport(null);
+    setFulfuldeLiveStats(null);
+    setDownloadingCode('ff');
+    try {
+      await fulfuldePackService.removePack();
+    } catch (err) {
+      setFulfuldeActionError(err instanceof Error ? err.message : 'Unable to remove Fulfulde pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyFulfulde = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    try {
+      const verified = await fulfuldePackService.verifyInstalledPack();
+      const live = fulfuldeSqliteRepo.isPackActive() ? await fulfuldeSqliteRepo.getInstalledStats() : null;
+      if (live) setFulfuldeLiveStats(live);
+      setFulfuldeVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || FULFULDE_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setFulfuldeActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunFulfuldeBenchmark = async () => {
+    setFulfuldeActionError(null);
+    setIsRunningFulfuldeBenchmark(true);
+    try {
+      const report = await fulfuldeSqliteRepo.runBenchmark();
+      setFulfuldeBenchmarkReport(report);
+    } catch (err) {
+      setFulfuldeActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningFulfuldeBenchmark(false);
+    }
+  };
+
+  const handleInstallFulfuldeExtended = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    setIsFulfuldeExtendedBusy(true);
+    try {
+      await fulfuldePackService.installExtendedPack();
+      setFulfuldeVerifyMsg(
+        'Fulfulde Extended Companion Pack installed (multi-sense definitions, Tatoeba examples, etymology & conflict review records ready).'
+      );
+    } catch (err) {
+      setFulfuldeActionError(
+        err instanceof Error ? err.message : 'Unable to install Fulfulde Extended pack.'
+      );
+    } finally {
+      setIsFulfuldeExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveFulfuldeExtended = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    setIsFulfuldeExtendedBusy(true);
+    try {
+      await fulfuldePackService.removeExtendedPack();
+      setFulfuldeVerifyMsg('Fulfulde Extended Companion Pack removed. Fulfulde Core pack remains active.');
+    } catch (err) {
+      setFulfuldeActionError(
+        err instanceof Error ? err.message : 'Unable to remove Fulfulde Extended pack.'
+      );
+    } finally {
+      setIsFulfuldeExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyFulfuldeExtended = async () => {
+    setFulfuldeActionError(null);
+    setFulfuldeVerifyMsg(null);
+    try {
+      await fulfuldePackService.verifyExtendedPack();
+      setFulfuldeVerifyMsg('Fulfulde Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setFulfuldeActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
   const handleExportBackup = async () => {
     setBackupErrorMsg(null);
     setBackupStatusMsg(null);
@@ -932,6 +1099,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       }
       return;
     }
+    if (code === 'ff' && useSqliteFulfuldeCard) {
+      if (fulfuldeStatus.installed) {
+        void handleRemoveFulfulde();
+      } else {
+        void handleInstallOrResumeFulfulde();
+      }
+      return;
+    }
     setDownloadingCode(code);
     setTimeout(() => {
       onTogglePack(code);
@@ -975,6 +1150,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const isYorubaSqliteCard = lang.code === 'yo' && useSqliteYorubaCard;
           const isArabicSqliteCard = lang.code === 'ar' && useSqliteArabicCard;
           const isFrenchSqliteCard = lang.code === 'fr' && useSqliteFrenchCard;
+          const isFulfuldeSqliteCard = lang.code === 'ff' && useSqliteFulfuldeCard;
           const pack = installedPacks[lang.code] || {
             code: lang.code,
             installed: stat.isInstalled,
@@ -991,6 +1167,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? arabicStatus.installed
             : isFrenchSqliteCard
             ? frenchStatus.installed
+            : isFulfuldeSqliteCard
+            ? fulfuldeStatus.installed
             : stat.isInstalled;
           const displayVersion = isEnglishSqliteCard
             ? englishStatus.datasetVersion || ENGLISH_PACK_MANIFEST.packVersion
@@ -1002,6 +1180,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? arabicStatus.datasetVersion || ARABIC_PACK_MANIFEST.packVersion
             : isFrenchSqliteCard
             ? frenchStatus.datasetVersion || FRENCH_PACK_MANIFEST.packVersion
+            : isFulfuldeSqliteCard
+            ? fulfuldeStatus.datasetVersion || FULFULDE_PACK_MANIFEST.packVersion
             : pack.version;
           const isEnglishCoreLayer =
             isEnglishSqliteCard &&
@@ -1016,6 +1196,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const frenchManifestBilingualLinks =
             (FRENCH_PACK_MANIFEST.bilingualExplanationCount || 0) +
             (FRENCH_PACK_MANIFEST.englishGlossOnlyCount || 0);
+          const fulfuldeManifestBilingualLinks =
+            (FULFULDE_PACK_MANIFEST.bilingualExplanationCount || 0) +
+            (FULFULDE_PACK_MANIFEST.englishGlossOnlyCount || 0) +
+            (FULFULDE_PACK_MANIFEST.frenchGlossOnlyCount || 0);
           const displayEntries = isEnglishSqliteCard
             ? isInstalled
               ? englishStatus.acceptedEntries || ENGLISH_PACK_MANIFEST.acceptedEntries
@@ -1036,6 +1220,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled
               ? frenchLiveStats?.acceptedEntries ?? frenchStatus.acceptedEntries
               : FRENCH_PACK_MANIFEST.acceptedEntries
+            : isFulfuldeSqliteCard
+            ? isInstalled
+              ? fulfuldeLiveStats?.acceptedEntries ?? fulfuldeStatus.acceptedEntries
+              : FULFULDE_PACK_MANIFEST.acceptedEntries
             : stat.loadedEntriesCount;
           const displaySenses = isEnglishSqliteCard
             ? isEnglishCoreLayer
@@ -1079,6 +1267,16 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     FRENCH_PACK_MANIFEST.corePrimarySenses ||
                     FRENCH_PACK_MANIFEST.acceptedEntries)
               : FRENCH_PACK_MANIFEST.corePrimarySenses || FRENCH_PACK_MANIFEST.acceptedEntries
+            : isFulfuldeSqliteCard
+            ? isInstalled
+              ? fulfuldeLiveStats?.totalSenses ??
+                (fulfuldeStatus.extendedInstalled
+                  ? fulfuldeStatus.totalSenses || FULFULDE_PACK_MANIFEST.totalSenses
+                  : fulfuldeStatus.corePrimarySenses ||
+                    fulfuldeStatus.totalSenses ||
+                    FULFULDE_PACK_MANIFEST.corePrimarySenses ||
+                    FULFULDE_PACK_MANIFEST.acceptedEntries)
+              : FULFULDE_PACK_MANIFEST.corePrimarySenses || FULFULDE_PACK_MANIFEST.acceptedEntries
             : stat.sensesCount;
           const displayTranslationLinks = isYorubaSqliteCard
             ? isInstalled
@@ -1092,6 +1290,12 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled && frenchLiveStats
               ? frenchLiveStats.bilingualExplanationCount + frenchLiveStats.englishGlossOnlyCount
               : frenchManifestBilingualLinks
+            : isFulfuldeSqliteCard
+            ? isInstalled && fulfuldeLiveStats
+              ? fulfuldeLiveStats.bilingualExplanationCount +
+                fulfuldeLiveStats.englishGlossOnlyCount +
+                fulfuldeLiveStats.frenchGlossOnlyCount
+              : fulfuldeManifestBilingualLinks
             : stat.translationRelationshipsCount;
 
           const isExpanded = expandedLang === lang.code;
@@ -1101,7 +1305,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isHausaSqliteCard && hausaStatus.inProgress) ||
             (isYorubaSqliteCard && yorubaStatus.inProgress) ||
             (isArabicSqliteCard && arabicStatus.inProgress) ||
-            (isFrenchSqliteCard && frenchStatus.inProgress);
+            (isFrenchSqliteCard && frenchStatus.inProgress) ||
+            (isFulfuldeSqliteCard && fulfuldeStatus.inProgress);
           const kbSize = Math.round(stat.actualSizeBytes / 1024);
           const enCompressedMb = (ENGLISH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
           const enUncompressedMb = (
@@ -1136,6 +1341,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isInstalled && frenchStatus.dbSizeBytes
               ? frenchStatus.dbSizeBytes
               : FRENCH_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const ffCompressedMb = (FULFULDE_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const ffUncompressedMb = (
+            (isInstalled && fulfuldeStatus.dbSizeBytes
+              ? fulfuldeStatus.dbSizeBytes
+              : FULFULDE_PACK_MANIFEST.uncompressedSizeBytes) /
             (1024 * 1024)
           ).toFixed(2);
           const hasPartialResume = isEnglishSqliteCard && !isInstalled && englishStatus.partialBytes > 0;
@@ -1210,6 +1422,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                         ? isInstalled
                           ? `${frUncompressedMb} MB offline`
                           : `${frCompressedMb} MB download · ${frUncompressedMb} MB offline`
+                        : isFulfuldeSqliteCard
+                        ? isInstalled
+                          ? `${ffUncompressedMb} MB offline`
+                          : `${ffCompressedMb} MB download · ${ffUncompressedMb} MB offline`
                         : `${kbSize} KB (${stat.actualSizeMb.toFixed(2)} MB)`}
                     </div>
                     <div
@@ -1268,6 +1484,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                               ? `Install (${arCompressedMb} MB)`
                               : isFrenchSqliteCard
                               ? `Install (${frCompressedMb} MB)`
+                              : isFulfuldeSqliteCard
+                              ? `Install (${ffCompressedMb} MB)`
                               : copy.library.installPack}
                         </span>
                       </>
@@ -1326,6 +1544,18 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => void frenchPackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isFulfuldeSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void fulfuldePackService.cancelInstall()}
                       className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
                       title="Cancel download"
                     >
@@ -1545,6 +1775,48 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleInstallOrResumeFrench()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Fulfulde SQLite Download / Extraction Progress & Error Strip */}
+              {isFulfuldeSqliteCard && (isDownloading || fulfuldeActionError || fulfuldeStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{fulfuldeProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {fulfuldeProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, fulfuldeProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(fulfuldeProgress.processedBytes / (1024 * 1024)).toFixed(2)} MB /{' '}
+                        {(fulfuldeProgress.totalBytes / (1024 * 1024)).toFixed(2)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(fulfuldeActionError || fulfuldeStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{fulfuldeActionError || fulfuldeStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeFulfulde()}
                         className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                       >
                         Retry
@@ -2265,6 +2537,157 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                           <div>Exact Accented: {frenchBenchmarkReport.exactAccentedMs} ms | Flexible: {frenchBenchmarkReport.flexibleNormalizedMs} ms</div>
                           <div>Inflection/Conj: {frenchBenchmarkReport.inflectionConjugationMs} ms | EN Reverse: {frenchBenchmarkReport.englishReverseMs} ms</div>
                           <div>Entries verified: {frenchBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isFulfuldeSqliteCard && (
+                    <div className="p-3.5 rounded-2xl bg-[#F4EFE6] dark:bg-[#162720] border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            Fulfulde Schema v{FULFULDE_PACK_MANIFEST.schemaVersion} Open-Source Pack ({FULFULDE_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {FULFULDE_PACK_MANIFEST.attribution.license} · Pack v{FULFULDE_PACK_MANIFEST.packVersion} ·{' '}
+                            {(fulfuldeLiveStats?.distinctHeadwords ?? FULFULDE_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {FULFULDE_PACK_MANIFEST.entriesWithAdlamVariant.toLocaleString()} Adlam-paired ·{' '}
+                            {(
+                              fulfuldeLiveStats?.englishGlossOnlyCount ??
+                              FULFULDE_PACK_MANIFEST.englishGlossOnlyCount
+                            ).toLocaleString()}{' '}
+                            EN gloss ·{' '}
+                            {(
+                              fulfuldeLiveStats?.frenchGlossOnlyCount ??
+                              FULFULDE_PACK_MANIFEST.frenchGlossOnlyCount
+                            ).toLocaleString()}{' '}
+                            FR gloss · {FULFULDE_PACK_MANIFEST.externalHumanReviewStatus}
+                          </div>
+                        </div>
+                        {fulfuldeStatus.availableBytes > 0 && (
+                          <span dir="ltr" className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(fulfuldeStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      {FULFULDE_PACK_MANIFEST.extendedCompanion && (
+                        <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#101C16]/80 border border-slate-200/70 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              Optional Extended Enrichment (
+                              {(FULFULDE_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB download ·{' '}
+                              {(FULFULDE_PACK_MANIFEST.extendedCompanion.uncompressedSizeBytes / (1024 * 1024)).toFixed(2)} MB offline):
+                            </span>{' '}
+                            {fulfuldeStatus.extendedInstalled
+                              ? `Installed — ${(fulfuldeLiveStats?.totalSenses ?? FULFULDE_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, Tatoeba Pulaar/Fulfulde usage examples, etymologies & conflict review data active.`
+                              : 'Not installed (optional). Core dictionary remains usable standalone offline for hooked-letter & flexible ASCII Fulfulde search, Adlam script variants, noun classes & EN/FR gloss lookup.'}
+                          </div>
+
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {!fulfuldeStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isFulfuldeExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallFulfuldeExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                >
+                                  <HardDriveDownload className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isFulfuldeExtendedBusy
+                                      ? 'Installing Extended...'
+                                      : `Install Extended (${(
+                                          FULFULDE_PACK_MANIFEST.extendedCompanion.compressedSizeBytes /
+                                          (1024 * 1024)
+                                        ).toFixed(2)} MB)`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyFulfuldeExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                    <span>Verify Extended</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isFulfuldeExtendedBusy}
+                                    onClick={() => void handleRemoveFulfuldeExtended()}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove Extended Only</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyFulfulde()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Core</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningFulfuldeBenchmark}
+                              onClick={() => void handleRunFulfuldeBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningFulfuldeBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'ff', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({fulfuldeLiveStats?.conflictCount ?? FULFULDE_PACK_MANIFEST.conflictCount})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveFulfulde()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {fulfuldeVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {fulfuldeVerifyMsg}
+                        </div>
+                      )}
+
+                      {fulfuldeBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Exact Hooked: {fulfuldeBenchmarkReport.exactHookedMs} ms | Flexible: {fulfuldeBenchmarkReport.flexibleFoldedMs} ms</div>
+                          <div>Variant/Form: {fulfuldeBenchmarkReport.variantFormMs} ms | EN Reverse: {fulfuldeBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {fulfuldeBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
                         </div>
                       )}
                     </div>

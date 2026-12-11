@@ -71,13 +71,16 @@ export interface WordSense {
   definitionYo?: string | null;
   definitionAr?: string | null;
   definitionFr?: string | null;
+  definitionFf?: string | null;
   definitionEn?: string | null;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
     | 'arabic_monolingual_definition'
     | 'french_monolingual'
+    | 'fulfulde_monolingual'
     | 'english_gloss'
+    | 'french_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
     | 'unavailable';
@@ -147,6 +150,7 @@ export interface ConflictSourceVersion {
   definitionYo?: string | null;
   definitionAr?: string | null;
   definitionFr?: string | null;
+  definitionFf?: string | null;
   definitionEn?: string | null;
   definitionType: string;
   verificationStatus: string;
@@ -181,13 +185,16 @@ export interface WordEntry {
   definitionYo?: string | null;
   definitionAr?: string | null;
   definitionFr?: string | null;
+  definitionFf?: string | null;
   definitionEn: string;
   definitionType?:
     | 'hausa_monolingual'
     | 'yoruba_monolingual'
     | 'arabic_monolingual_definition'
     | 'french_monolingual'
+    | 'fulfulde_monolingual'
     | 'english_gloss'
+    | 'french_gloss'
     | 'bilingual_explanation'
     | 'machine_generated'
     | 'unavailable';
@@ -254,7 +261,7 @@ export interface StandardSearchResponse {
   hasMore?: boolean;
   offset?: number;
   limit?: number;
-  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'sqlite-fr' | 'starter-corpus' | 'web-preview-fallback';
+  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'sqlite-fr' | 'sqlite-ff' | 'starter-corpus' | 'web-preview-fallback';
 }
 
 export interface MultilingualSenseMatch {
