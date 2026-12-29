@@ -96,9 +96,21 @@ Downloaded and compiled with `/scripts/build_chinese_schema_v4.py`, audited with
 
 ---
 
-## Publishing & Known Limitations
-- **GitHub Push / Release / APK Workflow:** Pending GitHub PAT in the resumed session (no token is stored in workspace files or git config). Once pushed to `feature/assignment-035-universal-backup-chinese`, create release `prototype-zh-core-v0.9.0` with `lexica_chinese_core.db.gz`, `lexica_chinese_extended.db.gz`, and `chinese_pack_manifest.json`, verify HTTP 200 on all three URLs, and trigger `.github/workflows/build-android-apk.yml`.
+## Publishing & Android APK Build (Verified)
+- **Feature Branch:** `feature/assignment-035-universal-backup-chinese`
+- **Published Commit SHA:** `5c8e930d45c935e5c2a4daacd0b11d68f2217656`
+- **Protected Branches (Verified Untouched):**
+  - `main`: `0674331ffc664de3af259df15865edbef634f47d`
+  - `feature/french-dictionary-integration`: `ea587c9bd5bf4b4153ce6c049b6bd5332fa929ec`
+  - `feature/fulfulde-dictionary-integration`: `ca10a4e94cea1a3cd3a58f2f21611616dc099fd0`
+- **GitHub Release:** `https://github.com/ahmad-maxai/lexica-dictionary-new/releases/tag/prototype-zh-core-v0.9.0`
+  - `lexica_chinese_core.db.gz` (`32,384,882` bytes) — public HTTP `200`
+  - `lexica_chinese_extended.db.gz` (`24,703,339` bytes) — public HTTP `200`
+  - `chinese_pack_manifest.json` (`3,584` bytes) — public HTTP `200`
+- **Android Debug APK Workflow Run:** `https://github.com/ahmad-maxai/lexica-dictionary-new/actions/runs/52558358896` (`completed` / `success`)
+  - **Artifact:** `lexica-multilingual-dictionary-debug-apk` (`15,962,341` bytes)
+  - **Artifact URL:** `https://api.github.com/repos/ahmad-maxai/lexica-dictionary-new/actions/artifacts/18161376159/zip`
 - **Known Limitations:**
   - Uncompressed `lexica_chinese_core.db` (81.4 MB) and `lexica_chinese_extended.db` (146.5 MB) are `.gitignore`d and distributed via compressed GitHub Release assets.
   - On web preview (outside Android native), `.lexicabackup.json` protects preferences, saved words, collections, and pack state; full binary SQLite database backup/restore runs on Android via SAF streaming ZIP I/O.
-  - On-device Android end-to-end SAF backup/restore and Gradle APK compilation require running the GitHub Actions APK workflow and testing on an Android device.
+  - On-device Android end-to-end SAF backup/restore and live pack downloads should be smoke-tested on a physical Android device using the built APK artifact above.
