@@ -27,6 +27,9 @@ import { searchFrenchStandardUnified } from '../services/frenchSearchCoordinator
 import { isFulfuldeSqliteIntegrationEnabled } from '../config/fulfuldeDictionaryConfig';
 import { fulfuldePackService, type FulfuldePackStatus } from '../services/fulfuldePackService';
 import { searchFulfuldeStandardUnified } from '../services/fulfuldeSearchCoordinator';
+import { isChineseSqliteIntegrationEnabled } from '../config/chineseDictionaryConfig';
+import { chinesePackService, type ChinesePackStatus } from '../services/chinesePackService';
+import { searchChineseStandardUnified } from '../services/chineseSearchCoordinator';
 import { audioService } from '../services/audioService';
 import { SearchInputField } from './SearchInputField';
 import {
@@ -129,6 +132,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [fulfuldeRetryTick, setFulfuldeRetryTick] = useState(0);
   const fulfuldeRequestIdRef = useRef(0);
 
+  const [chinesePackStatus, setChinesePackStatus] = useState<ChinesePackStatus>(() =>
+    chinesePackService.getCachedStatus()
+  );
+  const [asyncChineseResponse, setAsyncChineseResponse] = useState<StandardSearchResponse | null>(null);
+  const [isChineseSearching, setIsChineseSearching] = useState(false);
+  const [chineseRetryTick, setChineseRetryTick] = useState(0);
+  const chineseRequestIdRef = useRef(0);
+
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus((status) => {
       setEnglishPackStatus(status);
@@ -148,6 +159,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const unsubFf = fulfuldePackService.subscribeStatus((status) => {
       setFulfuldePackStatus(status);
     });
+    const unsubZh = chinesePackService.subscribeStatus((status) => {
+      setChinesePackStatus(status);
+    });
     return () => {
       unsubEn();
       unsubHa();
@@ -155,6 +169,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       unsubAr();
       unsubFr();
       unsubFf();
+      unsubZh();
     };
   }, []);
 
@@ -440,6 +455,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     fulfuldeRetryTick,
   ]);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (
+      dictionaryMode !== 'standard' ||
+      sourceLang !== 'zh' ||
+      !trimmed ||
+      !isChineseSqliteIntegrationEnabled()
+    ) {
+      chineseRequestIdRef.current += 1;
+      setAsyncChineseResponse(null);
+      setIsChineseSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const requestId = ++chineseRequestIdRef.current;
+    setIsChineseSearching(true);
+
+    const runSearch = async () => {
+      try {
+        const res = await searchChineseStandardUnified(trimmed, { limit: 20, offset: 0 });
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setAsyncChineseResponse(res);
+        }
+      } catch (err) {
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setAsyncChineseResponse({
+            status: 'error',
+            language: 'zh',
+            query: trimmed,
+            results: [],
+            engineSource: 'sqlite-zh',
+            message: err instanceof Error ? err.message : 'Unable to search offline Chinese dictionary.',
+          });
+        }
+      } finally {
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setIsChineseSearching(false);
+        }
+      }
+    };
+
+    const debounceTimer = setTimeout(() => {
+      void runSearch();
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimer);
+    };
+  }, [
+    dictionaryMode,
+    sourceLang,
+    searchQuery,
+    chinesePackStatus.installed,
+    chinesePackStatus.extendedInstalled,
+    chineseRetryTick,
+  ]);
+
   const handleSelectSearchResult = (entry: WordEntry) => {
     if (searchQuery.trim() && onRecordSearch) {
       onRecordSearch(searchQuery.trim());
@@ -485,6 +559,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     if (sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()) return null;
+    if (sourceLang === 'zh' && isChineseSqliteIntegrationEnabled()) return null;
     return dictionaryDb.searchStandard(searchQuery.trim(), sourceLang);
   }, [dictionaryMode, searchQuery, sourceLang]);
 
@@ -501,6 +576,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       ? asyncFrenchResponse
       : dictionaryMode === 'standard' && sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()
       ? asyncFulfuldeResponse
+      : dictionaryMode === 'standard' && sourceLang === 'zh' && isChineseSqliteIntegrationEnabled()
+      ? asyncChineseResponse
       : syncStandardResponse;
 
   // Engine 2: Multilingual Search
@@ -802,7 +879,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   standardResponse?.engineSource === 'sqlite-yo' ||
                   standardResponse?.engineSource === 'sqlite-ar' ||
                   standardResponse?.engineSource === 'sqlite-fr' ||
-                  standardResponse?.engineSource === 'sqlite-ff') && (
+                  standardResponse?.engineSource === 'sqlite-ff' ||
+                  standardResponse?.engineSource === 'sqlite-zh') && (
                 <span className="ms-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
                   {standardResponse.engineSource === 'sqlite-yo'
                     ? 'Yoruba SQLite'
@@ -812,7 +890,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         ? 'French SQLite'
                         : standardResponse.engineSource === 'sqlite-ff'
                           ? 'Fulfulde SQLite'
-                          : 'Hausa SQLite'}
+                          : standardResponse.engineSource === 'sqlite-zh'
+                            ? 'Chinese SQLite'
+                            : 'Hausa SQLite'}
                 </span>
               )}
               {dictionaryMode === 'standard' && standardResponse?.engineSource === 'web-preview-fallback' && (
@@ -883,6 +963,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           {entry.headwordScriptVariant && (
                             <span className="text-xs text-[#C47248] dark:text-[#E28D70] font-medium">
                               [{entry.headwordScriptVariant.text}]
+                            </span>
+                          )}
+                          {entry.sourceLang === 'zh' && entry.pinyin && (
+                            <span className="text-xs font-medium text-[#345E4C] dark:text-[#7E9E88]">
+                              {entry.pinyin}
                             </span>
                           )}
                         </div>
@@ -1146,7 +1231,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           )}
 
-          {(isEnglishSearching || isHausaSearching || isYorubaSearching || isArabicSearching || isFrenchSearching || isFulfuldeSearching) && activeResultCount === 0 && (
+          {(isEnglishSearching || isHausaSearching || isYorubaSearching || isArabicSearching || isFrenchSearching || isFulfuldeSearching || isChineseSearching) && activeResultCount === 0 && (
             <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               {isHausaSearching
                 ? 'Searching Hausa dictionary...'
@@ -1158,12 +1243,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       ? 'Searching French dictionary...'
                       : isFulfuldeSearching
                         ? 'Searching Fulfulde dictionary...'
-                        : 'Searching English dictionary...'}
+                        : isChineseSearching
+                          ? 'Searching Chinese dictionary...'
+                          : 'Searching English dictionary...'}
             </div>
           )}
 
           {/* EXPLICIT EMPTY / ERROR STATES */}
-          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && !isArabicSearching && !isFrenchSearching && !isFulfuldeSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
+          {!isEnglishSearching && !isHausaSearching && !isYorubaSearching && !isArabicSearching && !isFrenchSearching && !isFulfuldeSearching && !isChineseSearching && activeResultCount === 0 && currentStatus && currentStatus !== 'ok' && currentStatus !== 'browse' && (
             <div className="py-8 px-4 text-center rounded-2xl bg-white dark:bg-[#15231D] border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
               {currentStatus === 'language_not_installed' || currentStatus === 'error' ? (
                 <AlertCircle className="w-7 h-7 text-[#C47248] mx-auto" />
@@ -1178,7 +1265,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
                   {currentStatus === 'language_not_installed' &&
-                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo' || sourceLang === 'ar' || sourceLang === 'fr' || sourceLang === 'ff') &&
+                  (sourceLang === 'en' || sourceLang === 'ha' || sourceLang === 'yo' || sourceLang === 'ar' || sourceLang === 'fr' || sourceLang === 'ff' || sourceLang === 'zh') &&
                   standardResponse?.message
                     ? standardResponse.message
                     : currentStatus === 'error' && standardResponse?.message
@@ -1197,13 +1284,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
               )}
 
-              {currentStatus === 'error' && (sourceLang === 'fr' || sourceLang === 'ff') && dictionaryMode === 'standard' && (
+              {currentStatus === 'error' && (sourceLang === 'fr' || sourceLang === 'ff' || sourceLang === 'zh') && dictionaryMode === 'standard' && (
                 <button
                   type="button"
                   onClick={() =>
                     sourceLang === 'fr'
                       ? setFrenchRetryTick((t) => t + 1)
-                      : setFulfuldeRetryTick((t) => t + 1)
+                      : sourceLang === 'ff'
+                        ? setFulfuldeRetryTick((t) => t + 1)
+                        : setChineseRetryTick((t) => t + 1)
                   }
                   className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
                 >

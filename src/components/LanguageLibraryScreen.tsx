@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LanguageCode, InstalledPack } from '../types/dictionary';
-import { exportOfflineBackup, importOfflineBackup } from '../services/backupService';
+import {
+  ALL_BACKUP_LANGUAGES,
+  BACKUP_LANGUAGE_LABELS,
+  exportOfflineBackup,
+  getInstalledSqlitePackInventory,
+  importOfflineBackup,
+  inspectOfflineBackup,
+  type BackupInspectSummary,
+} from '../services/backupService';
 import { LANGUAGE_LIST } from '../data/languages';
 import { dictionaryDb } from '../services/dictionaryDatabase';
 import { ENGLISH_PACK_MANIFEST, isEnglishSqliteIntegrationEnabled } from '../config/englishDictionaryConfig';
@@ -44,6 +52,13 @@ import {
   type FulfuldeBenchmarkReport,
   type FulfuldeInstalledStats,
 } from '../services/fulfuldeSqliteRepository';
+import { CHINESE_PACK_MANIFEST, isChineseSqliteIntegrationEnabled } from '../config/chineseDictionaryConfig';
+import { chinesePackService, type ChinesePackStatus } from '../services/chinesePackService';
+import {
+  chineseSqliteRepo,
+  type ChineseBenchmarkReport,
+  type ChineseInstalledStats,
+} from '../services/chineseSqliteRepository';
 import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
 import {
   getUiCopy,
@@ -161,8 +176,21 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [isRunningFulfuldeBenchmark, setIsRunningFulfuldeBenchmark] = useState(false);
   const [isFulfuldeExtendedBusy, setIsFulfuldeExtendedBusy] = useState(false);
 
+  const [chineseStatus, setChineseStatus] = useState<ChinesePackStatus>(() =>
+    chinesePackService.getCachedStatus()
+  );
+  const [chineseProgress, setChineseProgress] = useState<PackInstallProgress>(() =>
+    chinesePackService.getCachedProgress()
+  );
+  const [chineseLiveStats, setChineseLiveStats] = useState<ChineseInstalledStats | null>(null);
+  const [chineseActionError, setChineseActionError] = useState<string | null>(null);
+  const [chineseVerifyMsg, setChineseVerifyMsg] = useState<string | null>(null);
+  const [chineseBenchmarkReport, setChineseBenchmarkReport] = useState<ChineseBenchmarkReport | null>(null);
+  const [isRunningChineseBenchmark, setIsRunningChineseBenchmark] = useState(false);
+  const [isChineseExtendedBusy, setIsChineseExtendedBusy] = useState(false);
+
   const [attributionModalState, setAttributionModalState] = useState<{
-    lang: 'ha' | 'yo' | 'ar' | 'fr' | 'ff';
+    lang: 'ha' | 'yo' | 'ar' | 'fr' | 'ff' | 'zh';
     tab: 'sources' | 'conflicts';
   } | null>(null);
 
@@ -171,7 +199,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [backupErrorMsg, setBackupErrorMsg] = useState<string | null>(null);
   const [needsConflictReplace, setNeedsConflictReplace] = useState(false);
   const [pendingWebBackupFile, setPendingWebBackupFile] = useState<File | null>(null);
+  const [backupScope, setBackupScope] = useState<'full' | 'selective'>('full');
+  const [backupSelectedLangs, setBackupSelectedLangs] = useState<LanguageCode[]>([...ALL_BACKUP_LANGUAGES]);
+  const [backupIncludeExtended, setBackupIncludeExtended] = useState(true);
+  const [inspectedBackup, setInspectedBackup] = useState<BackupInspectSummary | null>(null);
+  const [restoreSelectedLangs, setRestoreSelectedLangs] = useState<LanguageCode[]>([]);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const inspectFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const unsubStatusEn = englishPackService.subscribeStatus(setEnglishStatus);
@@ -186,12 +220,15 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     const unsubProgressFr = frenchPackService.subscribeProgress(setFrenchProgress);
     const unsubStatusFf = fulfuldePackService.subscribeStatus(setFulfuldeStatus);
     const unsubProgressFf = fulfuldePackService.subscribeProgress(setFulfuldeProgress);
+    const unsubStatusZh = chinesePackService.subscribeStatus(setChineseStatus);
+    const unsubProgressZh = chinesePackService.subscribeProgress(setChineseProgress);
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
     void arabicPackService.refreshStatus();
     void frenchPackService.refreshStatus();
     void fulfuldePackService.refreshStatus();
+    void chinesePackService.refreshStatus();
     return () => {
       unsubStatusEn();
       unsubProgressEn();
@@ -205,6 +242,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       unsubProgressFr();
       unsubStatusFf();
       unsubProgressFf();
+      unsubStatusZh();
+      unsubProgressZh();
     };
   }, []);
 
@@ -284,6 +323,25 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     };
   }, [fulfuldeStatus.installed, fulfuldeStatus.extendedInstalled, fulfuldeStatus.dbPath]);
 
+  useEffect(() => {
+    if (!chineseStatus.installed || !chineseSqliteRepo.isPackActive()) {
+      setChineseLiveStats(null);
+      return;
+    }
+    let cancelled = false;
+    chineseSqliteRepo
+      .getInstalledStats()
+      .then((stats) => {
+        if (!cancelled) setChineseLiveStats(stats);
+      })
+      .catch(() => {
+        if (!cancelled) setChineseLiveStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chineseStatus.installed, chineseStatus.extendedInstalled, chineseStatus.dbPath]);
+
   const copy = getUiCopy(interfaceLang);
   const content = getContentCopy(interfaceLang);
 
@@ -294,6 +352,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const sqliteArEnabled = isArabicSqliteIntegrationEnabled();
   const sqliteFrEnabled = isFrenchSqliteIntegrationEnabled();
   const sqliteFfEnabled = isFulfuldeSqliteIntegrationEnabled();
+  const sqliteZhEnabled = isChineseSqliteIntegrationEnabled();
   const isNativeAndroid = englishPackService.isNativeAndroid();
   const useSqliteEnglishCard = sqliteEnEnabled && (isNativeAndroid || englishStatus.installed);
   const useSqliteHausaCard = sqliteHaEnabled && (isNativeAndroid || hausaStatus.installed);
@@ -301,6 +360,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const useSqliteArabicCard = sqliteArEnabled && (isNativeAndroid || arabicStatus.installed);
   const useSqliteFrenchCard = sqliteFrEnabled && (isNativeAndroid || frenchStatus.installed);
   const useSqliteFulfuldeCard = sqliteFfEnabled && (isNativeAndroid || fulfuldeStatus.installed);
+  const useSqliteChineseCard = sqliteZhEnabled && (isNativeAndroid || chineseStatus.installed);
+  const backupInventory = getInstalledSqlitePackInventory();
 
   const totalInstalledBytes = Object.values(liveStats).reduce((sum, stat) => {
     if (stat.code === 'en' && useSqliteEnglishCard) {
@@ -980,18 +1041,152 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
   };
 
+  const handleInstallOrResumeChinese = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    setDownloadingCode('zh');
+    try {
+      await chinesePackService.installPack();
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'DOWNLOAD_CANCELLED') {
+        setChineseActionError(
+          err instanceof Error ? err.message : 'Unable to install offline Chinese SQLite pack.'
+        );
+      }
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleRemoveChinese = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    setChineseBenchmarkReport(null);
+    setChineseLiveStats(null);
+    setDownloadingCode('zh');
+    try {
+      await chinesePackService.removePack();
+    } catch (err) {
+      setChineseActionError(err instanceof Error ? err.message : 'Unable to remove Chinese pack.');
+    } finally {
+      setDownloadingCode(null);
+    }
+  };
+
+  const handleVerifyChinese = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    try {
+      const verified = await chinesePackService.verifyInstalledPack();
+      const live = chineseSqliteRepo.isPackActive() ? await chineseSqliteRepo.getInstalledStats() : null;
+      if (live) setChineseLiveStats(live);
+      setChineseVerifyMsg(
+        `SQLite quick_check OK · ${(live?.acceptedEntries || verified.acceptedEntries || CHINESE_PACK_MANIFEST.acceptedEntries).toLocaleString()} entries verified.`
+      );
+    } catch (err) {
+      setChineseActionError(err instanceof Error ? err.message : 'Integrity verification failed.');
+    }
+  };
+
+  const handleRunChineseBenchmark = async () => {
+    setChineseActionError(null);
+    setIsRunningChineseBenchmark(true);
+    try {
+      const report = await chineseSqliteRepo.runBenchmark();
+      setChineseBenchmarkReport(report);
+    } catch (err) {
+      setChineseActionError(err instanceof Error ? err.message : 'Benchmark failed.');
+    } finally {
+      setIsRunningChineseBenchmark(false);
+    }
+  };
+
+  const handleInstallChineseExtended = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    setIsChineseExtendedBusy(true);
+    try {
+      await chinesePackService.installExtendedPack();
+      setChineseVerifyMsg(
+        'Chinese Extended Companion Pack installed (multi-sense definitions, Kaikki examples, etymologies, synonyms & conflict review records ready).'
+      );
+    } catch (err) {
+      setChineseActionError(
+        err instanceof Error ? err.message : 'Unable to install Chinese Extended pack.'
+      );
+    } finally {
+      setIsChineseExtendedBusy(false);
+    }
+  };
+
+  const handleRemoveChineseExtended = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    setIsChineseExtendedBusy(true);
+    try {
+      await chinesePackService.removeExtendedPack();
+      setChineseVerifyMsg('Chinese Extended Companion Pack removed. Chinese Core pack remains active.');
+    } catch (err) {
+      setChineseActionError(
+        err instanceof Error ? err.message : 'Unable to remove Chinese Extended pack.'
+      );
+    } finally {
+      setIsChineseExtendedBusy(false);
+    }
+  };
+
+  const handleVerifyChineseExtended = async () => {
+    setChineseActionError(null);
+    setChineseVerifyMsg(null);
+    try {
+      await chinesePackService.verifyExtendedPack();
+      setChineseVerifyMsg('Chinese Extended Companion SQLite quick_check OK.');
+    } catch (err) {
+      setChineseActionError(err instanceof Error ? err.message : 'Extended verification failed.');
+    }
+  };
+
+  const toggleBackupLang = (code: LanguageCode) => {
+    setBackupSelectedLangs((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const toggleRestoreLang = (code: LanguageCode) => {
+    setRestoreSelectedLangs((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
   const handleExportBackup = async () => {
     setBackupErrorMsg(null);
     setBackupStatusMsg(null);
     setNeedsConflictReplace(false);
+    if (backupScope === 'selective' && backupSelectedLangs.length === 0) {
+      setBackupErrorMsg('Select at least one language pack to include in a selective backup.');
+      return;
+    }
     setIsBackupBusy(true);
     try {
-      const summary = await exportOfflineBackup({ includeEnglishPack: englishStatus.installed });
-      const sizeText = summary.includesEnglishSqlite
-        ? `${(summary.englishDbBytes / (1024 * 1024)).toFixed(2)} MiB SQLite + 6 bundled packs`
-        : '6 bundled language packs & saved study data';
+      const selected = backupScope === 'selective' ? backupSelectedLangs : undefined;
+      const summary = await exportOfflineBackup({
+        backupScope,
+        selectedLanguages: selected,
+        includeExtended: backupIncludeExtended,
+        includeEnglishPack: backupScope === 'full' ? englishStatus.installed : backupSelectedLangs.includes('en'),
+      });
+      const totalMb = (summary.totalUncompressedBytes / (1024 * 1024)).toFixed(2);
+      const langsLabel =
+        summary.languageInventory.length > 0
+          ? summary.languageInventory.map((c) => c.toUpperCase()).join(', ')
+          : 'preferences only';
+      const detailText =
+        summary.packsCount > 0
+          ? `${summary.packsCount} SQLite DB(s) (${totalMb} MiB) across [${langsLabel}]`
+          : `state & preferences (${langsLabel})`;
       setBackupStatusMsg(
-        `Offline backup saved (${sizeText}). SHA-256 checksum recorded in archive manifest.`
+        `Universal backup v${summary.formatVersion} saved: ${detailText}. SHA-256 checksums recorded in manifest.`
       );
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -1003,20 +1198,76 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
   };
 
+  const runInspectBackup = async (webFile?: File) => {
+    setBackupErrorMsg(null);
+    setBackupStatusMsg(null);
+    setIsBackupBusy(true);
+    try {
+      const info = await inspectOfflineBackup({ webFile });
+      setInspectedBackup(info);
+      setRestoreSelectedLangs([...info.languageInventory]);
+      if (webFile) {
+        setPendingWebBackupFile(webFile);
+      }
+      setBackupStatusMsg(
+        `Inspected backup v${info.formatVersion} (${info.backupScope}): ${info.packsCount} SQLite DB(s) across [${info.languageInventory.map((c) => c.toUpperCase()).join(', ') || 'none'}].`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'BACKUP_CANCELLED') {
+        setBackupErrorMsg(err instanceof Error ? err.message : 'Unable to inspect backup archive.');
+      }
+    } finally {
+      setIsBackupBusy(false);
+    }
+  };
+
+  const handleInspectBackupClick = () => {
+    if (isNativeAndroid) {
+      void runInspectBackup();
+      return;
+    }
+    inspectFileInputRef.current?.click();
+  };
+
+  const handleWebInspectFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void runInspectBackup(file);
+  };
+
   const runRestoreFromBackup = async (replaceExisting: boolean, webFile?: File) => {
     setBackupErrorMsg(null);
     setBackupStatusMsg(null);
     setIsBackupBusy(true);
     try {
-      const summary = await importOfflineBackup({ replaceExisting, webFile });
+      const restoreLangs =
+        inspectedBackup &&
+        restoreSelectedLangs.length > 0 &&
+        restoreSelectedLangs.length < inspectedBackup.languageInventory.length
+          ? restoreSelectedLangs
+          : undefined;
+      const summary = await importOfflineBackup({
+        replaceExisting,
+        restoreLanguages: restoreLangs,
+        webFile,
+      });
       setNeedsConflictReplace(false);
       setPendingWebBackupFile(null);
+      setInspectedBackup(null);
+      setRestoreSelectedLangs([]);
       onPreferencesUpdated?.();
-      const enDetail = summary.includesEnglishSqlite
-        ? ` + English SQLite v${summary.englishDatasetVersion} (${summary.englishEntriesCount.toLocaleString()} entries)`
-        : '';
+      const restoredLangsLabel =
+        summary.restoredLanguages.length > 0
+          ? summary.restoredLanguages.map((c) => c.toUpperCase()).join(', ')
+          : 'none';
+      const sqliteDetail =
+        summary.restoredSqlitePacksCount > 0
+          ? `${summary.restoredSqlitePacksCount} SQLite DB(s) [${restoredLangsLabel}]`
+          : `${summary.restoredPackCount} pack state(s)`;
       setBackupStatusMsg(
-        `Restored ${summary.restoredPackCount} pack state(s), ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline${enDetail}.`
+        `Restored backup v${summary.formatVersion}: ${sqliteDetail}, ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline.`
       );
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -1107,6 +1358,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       }
       return;
     }
+    if (code === 'zh' && useSqliteChineseCard) {
+      if (chineseStatus.installed) {
+        void handleRemoveChinese();
+      } else {
+        void handleInstallOrResumeChinese();
+      }
+      return;
+    }
     setDownloadingCode(code);
     setTimeout(() => {
       onTogglePack(code);
@@ -1151,6 +1410,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           const isArabicSqliteCard = lang.code === 'ar' && useSqliteArabicCard;
           const isFrenchSqliteCard = lang.code === 'fr' && useSqliteFrenchCard;
           const isFulfuldeSqliteCard = lang.code === 'ff' && useSqliteFulfuldeCard;
+          const isChineseSqliteCard = lang.code === 'zh' && useSqliteChineseCard;
           const pack = installedPacks[lang.code] || {
             code: lang.code,
             installed: stat.isInstalled,
@@ -1169,6 +1429,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? frenchStatus.installed
             : isFulfuldeSqliteCard
             ? fulfuldeStatus.installed
+            : isChineseSqliteCard
+            ? chineseStatus.installed
             : stat.isInstalled;
           const displayVersion = isEnglishSqliteCard
             ? englishStatus.datasetVersion || ENGLISH_PACK_MANIFEST.packVersion
@@ -1182,6 +1444,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? frenchStatus.datasetVersion || FRENCH_PACK_MANIFEST.packVersion
             : isFulfuldeSqliteCard
             ? fulfuldeStatus.datasetVersion || FULFULDE_PACK_MANIFEST.packVersion
+            : isChineseSqliteCard
+            ? chineseStatus.datasetVersion || CHINESE_PACK_MANIFEST.packVersion
             : pack.version;
           const isEnglishCoreLayer =
             isEnglishSqliteCard &&
@@ -1224,6 +1488,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             ? isInstalled
               ? fulfuldeLiveStats?.acceptedEntries ?? fulfuldeStatus.acceptedEntries
               : FULFULDE_PACK_MANIFEST.acceptedEntries
+            : isChineseSqliteCard
+            ? isInstalled
+              ? chineseLiveStats?.acceptedEntries ?? chineseStatus.acceptedEntries
+              : CHINESE_PACK_MANIFEST.acceptedEntries
             : stat.loadedEntriesCount;
           const displaySenses = isEnglishSqliteCard
             ? isEnglishCoreLayer
@@ -1277,6 +1545,16 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     FULFULDE_PACK_MANIFEST.corePrimarySenses ||
                     FULFULDE_PACK_MANIFEST.acceptedEntries)
               : FULFULDE_PACK_MANIFEST.corePrimarySenses || FULFULDE_PACK_MANIFEST.acceptedEntries
+            : isChineseSqliteCard
+            ? isInstalled
+              ? chineseLiveStats?.totalSenses ??
+                (chineseStatus.extendedInstalled
+                  ? chineseStatus.totalSenses || CHINESE_PACK_MANIFEST.totalSenses
+                  : chineseStatus.corePrimarySenses ||
+                    chineseStatus.totalSenses ||
+                    CHINESE_PACK_MANIFEST.corePrimarySenses ||
+                    CHINESE_PACK_MANIFEST.acceptedEntries)
+              : CHINESE_PACK_MANIFEST.corePrimarySenses || CHINESE_PACK_MANIFEST.acceptedEntries
             : stat.sensesCount;
           const displayTranslationLinks = isYorubaSqliteCard
             ? isInstalled
@@ -1296,6 +1574,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                 fulfuldeLiveStats.englishGlossOnlyCount +
                 fulfuldeLiveStats.frenchGlossOnlyCount
               : fulfuldeManifestBilingualLinks
+            : isChineseSqliteCard
+            ? isInstalled && chineseLiveStats
+              ? chineseLiveStats.acceptedEntries
+              : CHINESE_PACK_MANIFEST.acceptedEntries
             : stat.translationRelationshipsCount;
 
           const isExpanded = expandedLang === lang.code;
@@ -1306,7 +1588,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isYorubaSqliteCard && yorubaStatus.inProgress) ||
             (isArabicSqliteCard && arabicStatus.inProgress) ||
             (isFrenchSqliteCard && frenchStatus.inProgress) ||
-            (isFulfuldeSqliteCard && fulfuldeStatus.inProgress);
+            (isFulfuldeSqliteCard && fulfuldeStatus.inProgress) ||
+            (isChineseSqliteCard && chineseStatus.inProgress);
           const kbSize = Math.round(stat.actualSizeBytes / 1024);
           const enCompressedMb = (ENGLISH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
           const enUncompressedMb = (
@@ -1348,6 +1631,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             (isInstalled && fulfuldeStatus.dbSizeBytes
               ? fulfuldeStatus.dbSizeBytes
               : FULFULDE_PACK_MANIFEST.uncompressedSizeBytes) /
+            (1024 * 1024)
+          ).toFixed(2);
+          const zhCompressedMb = (CHINESE_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2);
+          const zhUncompressedMb = (
+            (isInstalled && chineseStatus.dbSizeBytes
+              ? chineseStatus.dbSizeBytes
+              : CHINESE_PACK_MANIFEST.uncompressedSizeBytes) /
             (1024 * 1024)
           ).toFixed(2);
           const hasPartialResume = isEnglishSqliteCard && !isInstalled && englishStatus.partialBytes > 0;
@@ -1426,6 +1716,10 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                         ? isInstalled
                           ? `${ffUncompressedMb} MB offline`
                           : `${ffCompressedMb} MB download · ${ffUncompressedMb} MB offline`
+                        : isChineseSqliteCard
+                        ? isInstalled
+                          ? `${zhUncompressedMb} MB offline`
+                          : `${zhCompressedMb} MB download · ${zhUncompressedMb} MB offline`
                         : `${kbSize} KB (${stat.actualSizeMb.toFixed(2)} MB)`}
                     </div>
                     <div
@@ -1486,6 +1780,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                               ? `Install (${frCompressedMb} MB)`
                               : isFulfuldeSqliteCard
                               ? `Install (${ffCompressedMb} MB)`
+                              : isChineseSqliteCard
+                              ? `Install (${zhCompressedMb} MB)`
                               : copy.library.installPack}
                         </span>
                       </>
@@ -1556,6 +1852,18 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => void fulfuldePackService.cancelInstall()}
+                      className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title="Cancel download"
+                    >
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+
+                  {isChineseSqliteCard && isDownloading && (
+                    <button
+                      type="button"
+                      onClick={() => void chinesePackService.cancelInstall()}
                       className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
                       title="Cancel download"
                     >
@@ -1817,6 +2125,48 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleInstallOrResumeFulfulde()}
+                        className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Chinese SQLite Download / Extraction Progress & Error Strip */}
+              {isChineseSqliteCard && (isDownloading || chineseActionError || chineseStatus.error) && (
+                <div className="px-5 pb-4 space-y-2">
+                  {isDownloading && (
+                    <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-medium text-[#204031] dark:text-[#7E9E88]">
+                        <span>{chineseProgress.message || copy.library.updating}</span>
+                        <span dir="ltr" className="font-mono tabular-nums">
+                          {chineseProgress.percent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white dark:bg-[#101C16] overflow-hidden">
+                        <div
+                          className="h-full bg-[#204031] dark:bg-[#7E9E88] transition-all duration-200"
+                          style={{ width: `${Math.max(4, Math.min(100, chineseProgress.percent))}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums" dir="ltr">
+                        {(chineseProgress.processedBytes / (1024 * 1024)).toFixed(2)} MB /{' '}
+                        {(chineseProgress.totalBytes / (1024 * 1024)).toFixed(2)} MB
+                      </div>
+                    </div>
+                  )}
+
+                  {(chineseActionError || chineseStatus.error) && (
+                    <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <span>{chineseActionError || chineseStatus.error}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallOrResumeChinese()}
                         className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                       >
                         Retry
@@ -2693,6 +3043,139 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
                     </div>
                   )}
 
+                  {isChineseSqliteCard && (
+                    <div className="p-4 rounded-2xl bg-[#EEF4F0]/80 dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-[#204031] dark:text-[#7E9E88]">
+                            Chinese Schema v{CHINESE_PACK_MANIFEST.schemaVersion} Open-Source Pack ({CHINESE_PACK_MANIFEST.sourceAttributions.length} Sources)
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
+                            {(chineseLiveStats?.distinctHeadwords ?? CHINESE_PACK_MANIFEST.distinctHeadwords).toLocaleString()} headwords ·{' '}
+                            {(chineseLiveStats?.characterEntriesCount ?? CHINESE_PACK_MANIFEST.characterEntriesCount).toLocaleString()} chars ·{' '}
+                            {(chineseLiveStats?.wordEntriesCount ?? CHINESE_PACK_MANIFEST.wordEntriesCount).toLocaleString()} words ·{' '}
+                            {(chineseLiveStats?.expressionEntriesCount ?? CHINESE_PACK_MANIFEST.expressionEntriesCount).toLocaleString()} idioms/phrases
+                          </div>
+                        </div>
+                        {chineseStatus.availableBytes > 0 && (
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            Free storage: {(chineseStatus.availableBytes / (1024 * 1024 * 1024)).toFixed(2)} GB
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-white/80 dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900 dark:text-slate-100">
+                              Optional Extended Companion Pack ({(CHINESE_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB download)
+                            </div>
+                            <p className="text-slate-600 dark:text-slate-400 mt-0.5">
+                              {chineseStatus.extendedInstalled
+                                ? `Installed — ${(chineseLiveStats?.totalSenses ?? CHINESE_PACK_MANIFEST.totalSenses).toLocaleString()} total senses, Kaikki usage examples, etymologies, synonyms & conflict review records active.`
+                                : 'Not installed (optional). Core dictionary works standalone offline for Simplified/Traditional Hanzi, Pinyin (toned/toneless/numbered), Bopomofo, measure words, segmentation & radical lookup.'}
+                            </p>
+                          </div>
+                          {isInstalled && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {!chineseStatus.extendedInstalled ? (
+                                <button
+                                  type="button"
+                                  disabled={isChineseExtendedBusy || isDownloading}
+                                  onClick={() => void handleInstallChineseExtended()}
+                                  className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                                >
+                                  {isChineseExtendedBusy
+                                    ? 'Installing...'
+                                    : `Install Extended (${(CHINESE_PACK_MANIFEST.extendedCompanion.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB)`}
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleVerifyChineseExtended()}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#EEF4F0] dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] cursor-pointer"
+                                  >
+                                    Verify Ext
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isChineseExtendedBusy}
+                                    onClick={() => void handleRemoveChineseExtended()}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                                  >
+                                    Remove Ext
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isInstalled && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyChinese()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verify Integrity</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRunningChineseBenchmark}
+                              onClick={() => void handleRunChineseBenchmark()}
+                              className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              <span>{isRunningChineseBenchmark ? 'Running Benchmark...' : 'Run Benchmark'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setAttributionModalState({ lang: 'zh', tab: 'sources' })}
+                          className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#1F372C] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#204031] dark:text-[#7E9E88] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                          <span>
+                            Licenses &amp; Conflict QA ({(chineseLiveStats?.conflictCount ?? CHINESE_PACK_MANIFEST.conflictCount).toLocaleString()})
+                          </span>
+                        </button>
+
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveChinese()}
+                            className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 cursor-pointer ms-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Pack</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {chineseVerifyMsg && (
+                        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          {chineseVerifyMsg}
+                        </div>
+                      )}
+
+                      {chineseBenchmarkReport && (
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#101C16] border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono space-y-1 text-slate-700 dark:text-slate-300" dir="ltr">
+                          <div>Simplified: {chineseBenchmarkReport.simplifiedLookupMs} ms | Traditional: {chineseBenchmarkReport.traditionalLookupMs} ms</div>
+                          <div>Pinyin Toneless: {chineseBenchmarkReport.pinyinTonelessMs} ms | EN Reverse: {chineseBenchmarkReport.englishReverseMs} ms</div>
+                          <div>Entries verified: {chineseBenchmarkReport.totalEntriesVerified.toLocaleString()}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/60 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                     <span className="font-bold text-slate-900 dark:text-slate-100">
                       {copy.library.culturalScopePrefix}{' '}
@@ -2753,21 +3236,102 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
         })}
       </div>
 
-      {/* Offline Backup & Recovery (Storage Access Framework / Local File) */}
-      <section className="mt-6 rounded-3xl bg-white dark:bg-[#15231D] border border-slate-200/90 dark:border-slate-800 shadow-xs p-5 space-y-3.5">
+      {/* Universal Offline Backup & Recovery v2 (All 7 Languages · Core & Extended) */}
+      <section className="mt-6 rounded-3xl bg-white dark:bg-[#15231D] border border-slate-200/90 dark:border-slate-800 shadow-xs p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Archive className="w-4 h-4 text-[#204031] dark:text-[#7E9E88]" />
-              <span>Offline Backup &amp; Recovery</span>
+              <span>Universal Offline Backup &amp; Recovery</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Export or restore installed dictionary packs, saved vocabulary, and collections to device storage without an internet connection.
+              Streaming ZIP backup protecting every installed Core and Extended SQLite dictionary across all 7 languages (English, Hausa, Yoruba, Fulfulde, Arabic, French, Chinese) plus saved words and collections. Compatible with legacy v1 English-only backups.
             </p>
           </div>
           <span className="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
-            {isNativeAndroid ? '.lexicabackup (SAF)' : '.lexicabackup.json'}
+            {isNativeAndroid ? '.lexicabackup v2 (SAF)' : '.lexicabackup.json v2'}
           </span>
+        </div>
+
+        {/* Backup Scope & Language Selector */}
+        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#172B22] border border-slate-200/70 dark:border-slate-800 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setBackupScope('full');
+                  setBackupSelectedLangs([...ALL_BACKUP_LANGUAGES]);
+                }}
+                className={`px-3 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
+                  backupScope === 'full'
+                    ? 'bg-[#1B382B] text-white'
+                    : 'bg-white dark:bg-[#101C16] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Full Backup
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupScope('selective')}
+                className={`px-3 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
+                  backupScope === 'selective'
+                    ? 'bg-[#1B382B] text-white'
+                    : 'bg-white dark:bg-[#101C16] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Selective Languages
+              </button>
+            </div>
+
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={backupIncludeExtended}
+                onChange={(e) => setBackupIncludeExtended(e.target.checked)}
+                className="rounded accent-[#1B382B]"
+              />
+              <span>Include Extended companion packs</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {backupInventory.map((item) => {
+              const checked = backupScope === 'full' || backupSelectedLangs.includes(item.lang);
+              const sizeMb =
+                ((item.coreBytes + (backupIncludeExtended ? item.extendedBytes : 0)) / (1024 * 1024)).toFixed(1);
+              return (
+                <label
+                  key={item.lang}
+                  className={`p-2 rounded-xl border flex items-start gap-2 text-[11px] transition-colors ${
+                    backupScope === 'selective' ? 'cursor-pointer' : ''
+                  } ${
+                    checked && item.coreInstalled
+                      ? 'bg-white dark:bg-[#101C16] border-[#204031]/40 dark:border-[#7E9E88]/40'
+                      : 'bg-white/60 dark:bg-[#101C16]/60 border-slate-200 dark:border-slate-800 opacity-80'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={backupScope === 'full'}
+                    checked={checked}
+                    onChange={() => toggleBackupLang(item.lang)}
+                    className="mt-0.5 accent-[#1B382B]"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {item.label}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {item.coreInstalled
+                        ? `Core${item.extendedInstalled ? ' + Ext' : ''} · ${sizeMb} MB`
+                        : 'Not installed'}
+                    </div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
         </div>
 
         <input
@@ -2776,6 +3340,13 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           accept=".json,.lexicabackup.json,application/json"
           className="hidden"
           onChange={handleWebBackupFileSelected}
+        />
+        <input
+          ref={inspectFileInputRef}
+          type="file"
+          accept=".json,.lexicabackup.json,application/json"
+          className="hidden"
+          onChange={handleWebInspectFileSelected}
         />
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -2786,7 +3357,23 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             className="h-10 px-4 rounded-xl bg-[#1B382B] hover:bg-[#142A20] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{isBackupBusy ? 'Working...' : 'Export Backup'}</span>
+            <span>
+              {isBackupBusy
+                ? 'Working...'
+                : backupScope === 'selective'
+                  ? `Export Selected (${backupSelectedLangs.length})`
+                  : 'Export Full Backup'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isBackupBusy || englishStatus.inProgress}
+            onClick={handleInspectBackupClick}
+            className="h-10 px-4 rounded-xl bg-white dark:bg-[#1F372C] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Inspect Backup</span>
           </button>
 
           <button
@@ -2799,6 +3386,69 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
             <span>Restore Backup</span>
           </button>
         </div>
+
+        {/* Read-Only Manifest Inspection Preview & Selective Restore */}
+        {inspectedBackup && (
+          <div className="p-3.5 rounded-2xl bg-[#EEF4F0]/80 dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#204031] dark:text-[#7E9E88]">
+                Archive Manifest v{inspectedBackup.formatVersion} ({inspectedBackup.backupScope})
+              </div>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                {inspectedBackup.createdAtIso.slice(0, 19).replace('T', ' ')} ·{' '}
+                {(inspectedBackup.totalUncompressedBytes / (1024 * 1024)).toFixed(2)} MiB
+              </span>
+            </div>
+            {inspectedBackup.languageInventory.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {inspectedBackup.languageInventory.map((code) => {
+                  const packsForLang = inspectedBackup.packs.filter((p) => p.lang === code);
+                  const checked = restoreSelectedLangs.includes(code);
+                  return (
+                    <label
+                      key={code}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#101C16] border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 text-[11px] cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleRestoreLang(code)}
+                        className="accent-[#1B382B]"
+                      />
+                      <span className="font-semibold">{BACKUP_LANGUAGE_LABELS[code] || code.toUpperCase()}</span>
+                      {packsForLang.length > 0 && (
+                        <span className="text-[10px] text-slate-500">
+                          ({packsForLang.map((p) => p.packLayer).join('+')})
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isBackupBusy || (inspectedBackup.languageInventory.length > 0 && restoreSelectedLangs.length === 0)}
+                onClick={() => void runRestoreFromBackup(false, pendingWebBackupFile || undefined)}
+                className="px-3 py-1.5 rounded-lg bg-[#1B382B] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                Restore Selected ({restoreSelectedLangs.length || inspectedBackup.languageInventory.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectedBackup(null);
+                  setRestoreSelectedLangs([]);
+                  setPendingWebBackupFile(null);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#101C16] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {isBackupProgressStage && isBackupBusy && (
           <div className="p-3 rounded-2xl bg-[#EEF4F0] dark:bg-[#172B22] border border-[#204031]/20 dark:border-[#7E9E88]/30 space-y-1.5">

@@ -31,8 +31,12 @@ import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,12 +47,14 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "EnglishPackInstaller")
 public class EnglishPackInstallerPlugin extends Plugin {
 
     private static final String PACKS_SUBDIR = "lexica_packs";
+    private static final String BACKUP_STAGE_SUBDIR = "backup_stage";
     private static final String ACTIVE_DB_NAME = "lexica_englishSQLite.db";
     private static final String TMP_DB_NAME = "lexica_englishSQLite.db.tmp";
     private static final String BACKUP_DB_NAME = "lexica_englishSQLite.db.bak";
@@ -60,8 +66,44 @@ public class EnglishPackInstallerPlugin extends Plugin {
     private static final String BACKUP_ENTRY_STATE = "bundled_state.json";
     private static final String BACKUP_ENTRY_ENGLISH_DB = "packs/lexica_englishSQLite.db";
     private static final String BACKUP_FORMAT = "lexica-offline-backup";
-    private static final int BACKUP_FORMAT_VERSION = 1;
+    private static final int BACKUP_FORMAT_VERSION_V1 = 1;
+    private static final int BACKUP_FORMAT_VERSION = 2;
     private static final int MAX_JSON_ENTRY_BYTES = 8 * 1024 * 1024;
+
+    private static final class PackSpec {
+        final String lang;
+        final String packId;
+        final String packLayer;
+        final String filename;
+        final String archiveEntry;
+        final String label;
+
+        PackSpec(String lang, String packId, String packLayer, String filename, String label) {
+            this.lang = lang;
+            this.packId = packId;
+            this.packLayer = packLayer;
+            this.filename = filename;
+            this.archiveEntry = "packs/" + filename;
+            this.label = label;
+        }
+    }
+
+    private static final PackSpec[] ALL_PACK_SPECS = new PackSpec[] {
+        new PackSpec("en", "en-wiktionary-sqlite", "core", "lexica_englishSQLite.db", "English Core"),
+        new PackSpec("en", "en-wiktionary-sqlite", "extended", "lexica_english_extended.db", "English Extended"),
+        new PackSpec("ha", "ha-wiktionary-sqlite", "core", "lexica_hausaSQLite.db", "Hausa Core"),
+        new PackSpec("ha", "ha-wiktionary-sqlite", "extended", "lexica_hausa_extended.db", "Hausa Extended"),
+        new PackSpec("yo", "yo-wiktionary-sqlite", "core", "lexica_yorubaSQLite.db", "Yoruba Core"),
+        new PackSpec("yo", "yo-wiktionary-sqlite", "extended", "lexica_yoruba_extended.db", "Yoruba Extended"),
+        new PackSpec("ff", "ff-wiktionary-sqlite", "core", "lexica_fulfuldeSQLite.db", "Fulfulde Core"),
+        new PackSpec("ff", "ff-wiktionary-sqlite", "extended", "lexica_fulfulde_extended.db", "Fulfulde Extended"),
+        new PackSpec("ar", "ar-wiktionary-sqlite", "core", "lexica_arabicSQLite.db", "Arabic Core"),
+        new PackSpec("ar", "ar-wiktionary-sqlite", "extended", "lexica_arabic_extended.db", "Arabic Extended"),
+        new PackSpec("fr", "fr-wiktionary-sqlite", "core", "lexica_frenchSQLite.db", "French Core"),
+        new PackSpec("fr", "fr-wiktionary-sqlite", "extended", "lexica_french_extended.db", "French Extended"),
+        new PackSpec("zh", "zh-cedict-kaikki-sqlite", "core", "lexica_chineseSQLite.db", "Chinese Core"),
+        new PackSpec("zh", "zh-cedict-kaikki-sqlite", "extended", "lexica_chinese_extended.db", "Chinese Extended"),
+    };
 
     private static final long STORAGE_SAFETY_MARGIN_BYTES = 20L * 1024L * 1024L;
     private static final int IO_BUFFER_SIZE = 32768;
@@ -76,7 +118,12 @@ public class EnglishPackInstallerPlugin extends Plugin {
 
     private volatile String pendingExportStateJson = "";
     private volatile boolean pendingExportIncludeEnglish = true;
+    private volatile boolean pendingExportIncludeExtended = true;
+    private volatile String pendingExportAppVersion = "1.2.0";
+    private volatile String pendingExportScope = "full";
+    private volatile Set<String> pendingExportSelectedLangs = null;
     private volatile boolean pendingImportReplaceExisting = false;
+    private volatile Set<String> pendingImportRestoreLangs = null;
 
     private File getPacksDir() {
         File dir = new File(getContext().getNoBackupFilesDir(), PACKS_SUBDIR);
@@ -127,6 +174,13 @@ public class EnglishPackInstallerPlugin extends Plugin {
         return "ff".equalsIgnoreCase(lang) || (packId != null && packId.startsWith("ff-"));
     }
 
+    private boolean isChinese(PluginCall call) {
+        if (call == null) return false;
+        String lang = call.getString("lang", "");
+        String packId = call.getString("packId", "");
+        return "zh".equalsIgnoreCase(lang) || (packId != null && packId.startsWith("zh-"));
+    }
+
     private boolean isExtendedLayer(PluginCall call) {
         if (call == null) return false;
         String layer = call.getString("packLayer", "core");
@@ -139,6 +193,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return "Arabic";
         if (isFrench(call)) return "French";
         if (isFulfulde(call)) return "Fulfulde";
+        if (isChinese(call)) return "Chinese";
         return "English";
     }
 
@@ -148,6 +203,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db");
         if (isFrench(call)) return new File(dir, "lexica_frenchSQLite.db");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfuldeSQLite.db");
+        if (isChinese(call)) return new File(dir, "lexica_chineseSQLite.db");
         return new File(dir, ACTIVE_DB_NAME);
     }
 
@@ -165,6 +221,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
             if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.tmp");
             if (isFrench(call)) return new File(dir, "lexica_french_extended.db.tmp");
             if (isFulfulde(call)) return new File(dir, "lexica_fulfulde_extended.db.tmp");
+            if (isChinese(call)) return new File(dir, "lexica_chinese_extended.db.tmp");
             return new File(dir, "lexica_english_extended.db.tmp");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausaSQLite.db.tmp");
@@ -172,6 +229,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db.tmp");
         if (isFrench(call)) return new File(dir, "lexica_frenchSQLite.db.tmp");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfuldeSQLite.db.tmp");
+        if (isChinese(call)) return new File(dir, "lexica_chineseSQLite.db.tmp");
         return new File(dir, TMP_DB_NAME);
     }
 
@@ -182,6 +240,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
             if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.bak");
             if (isFrench(call)) return new File(dir, "lexica_french_extended.db.bak");
             if (isFulfulde(call)) return new File(dir, "lexica_fulfulde_extended.db.bak");
+            if (isChinese(call)) return new File(dir, "lexica_chinese_extended.db.bak");
             return new File(dir, "lexica_english_extended.db.bak");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausaSQLite.db.bak");
@@ -189,6 +248,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabicSQLite.db.bak");
         if (isFrench(call)) return new File(dir, "lexica_frenchSQLite.db.bak");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfuldeSQLite.db.bak");
+        if (isChinese(call)) return new File(dir, "lexica_chineseSQLite.db.bak");
         return new File(dir, BACKUP_DB_NAME);
     }
 
@@ -199,6 +259,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
             if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.gz.part");
             if (isFrench(call)) return new File(dir, "lexica_french_extended.db.gz.part");
             if (isFulfulde(call)) return new File(dir, "lexica_fulfulde_extended.db.gz.part");
+            if (isChinese(call)) return new File(dir, "lexica_chinese_extended.db.gz.part");
             return new File(dir, "lexica_english_extended.db.gz.part");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausa.db.gz.part");
@@ -206,6 +267,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabic.db.gz.part");
         if (isFrench(call)) return new File(dir, "lexica_french.db.gz.part");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfulde.db.gz.part");
+        if (isChinese(call)) return new File(dir, "lexica_chinese.db.gz.part");
         return new File(dir, PART_GZ_NAME);
     }
 
@@ -216,6 +278,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
             if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db.gz.meta.json");
             if (isFrench(call)) return new File(dir, "lexica_french_extended.db.gz.meta.json");
             if (isFulfulde(call)) return new File(dir, "lexica_fulfulde_extended.db.gz.meta.json");
+            if (isChinese(call)) return new File(dir, "lexica_chinese_extended.db.gz.meta.json");
             return new File(dir, "lexica_english_extended.db.gz.meta.json");
         }
         if (isHausa(call)) return new File(dir, "lexica_hausa.db.gz.meta.json");
@@ -223,6 +286,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabic.db.gz.meta.json");
         if (isFrench(call)) return new File(dir, "lexica_french.db.gz.meta.json");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfulde.db.gz.meta.json");
+        if (isChinese(call)) return new File(dir, "lexica_chinese.db.gz.meta.json");
         return new File(dir, META_FILE_NAME);
     }
 
@@ -232,7 +296,59 @@ public class EnglishPackInstallerPlugin extends Plugin {
         if (isArabic(call)) return new File(dir, "lexica_arabic_extended.db");
         if (isFrench(call)) return new File(dir, "lexica_french_extended.db");
         if (isFulfulde(call)) return new File(dir, "lexica_fulfulde_extended.db");
+        if (isChinese(call)) return new File(dir, "lexica_chinese_extended.db");
         return new File(dir, EXTENDED_DB_NAME);
+    }
+
+    private PackSpec findPackSpecByArchiveEntry(String entryName) {
+        if (entryName == null || entryName.isEmpty()) return null;
+        for (PackSpec spec : ALL_PACK_SPECS) {
+            if (spec.archiveEntry.equals(entryName)) {
+                return spec;
+            }
+        }
+        return null;
+    }
+
+    private PackSpec findPackSpecByFilename(String filename) {
+        if (filename == null || filename.isEmpty()) return null;
+        for (PackSpec spec : ALL_PACK_SPECS) {
+            if (spec.filename.equals(filename)) {
+                return spec;
+            }
+        }
+        return null;
+    }
+
+    private Set<String> parseLanguageSet(PluginCall call, String key) {
+        try {
+            JSONArray arr = call.getArray(key);
+            if (arr == null || arr.length() == 0) return null;
+            Set<String> set = new HashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                String code = arr.optString(i, "").trim().toLowerCase(Locale.US);
+                if (!code.isEmpty()) set.add(code);
+            }
+            return set.isEmpty() ? null : set;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void deleteDirectoryRecursive(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (c.isDirectory()) {
+                    deleteDirectoryRecursive(c);
+                } else {
+                    deleteIfExists(c);
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        dir.delete();
     }
 
     @PluginMethod
@@ -577,8 +693,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
 
     /**
      * Phase 5: User-controlled offline backup export using Android Storage Access Framework (ACTION_CREATE_DOCUMENT).
-     * Creates a single compressed .lexicabackup ZIP containing bundled_state.json, optional packs/lexica_englishSQLite.db,
-     * and manifest.json with exact byte counts and SHA-256 checksums.
+     * Universal Backup Format v2: creates a single streaming .lexicabackup ZIP containing
+     * bundled_state.json, all selected installed Core & Extended SQLite packs across all 7 languages
+     * (en, ha, yo, ff, ar, fr, zh), and manifest.json with exact byte counts, schema versions, and SHA-256 checksums.
+     * Backward-compatible with v1 readers when English Core is included.
      */
     @PluginMethod
     public void exportBackup(PluginCall call) {
@@ -588,15 +706,23 @@ public class EnglishPackInstallerPlugin extends Plugin {
             return;
         }
         boolean includeEnglishPack = Boolean.TRUE.equals(call.getBoolean("includeEnglishPack", true));
+        boolean includeExtended = Boolean.TRUE.equals(call.getBoolean("includeExtended", true));
+        String appVersion = headerOrEmpty(call.getString("appVersion", "1.2.0"));
+        if (appVersion.isEmpty()) appVersion = "1.2.0";
+        Set<String> selectedLangs = parseLanguageSet(call, "selectedLanguages");
+        String requestedScope = headerOrEmpty(call.getString("backupScope", ""));
+        if (requestedScope.isEmpty()) {
+            requestedScope = selectedLangs != null ? "selective" : "full";
+        }
         String suggestedFileName = headerOrEmpty(call.getString("suggestedFileName", ""));
         if (suggestedFileName.isEmpty()) {
             SimpleDateFormat fmt = new SimpleDateFormat("yyyyMMdd", Locale.US);
             fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
-            suggestedFileName = "lexica-backup-" + fmt.format(new Date()) + ".lexicabackup";
+            suggestedFileName = "lexica-universal-backup-" + fmt.format(new Date()) + ".lexicabackup";
         }
 
         if (installInProgress.get()) {
-            call.reject("INSTALL_IN_PROGRESS: Wait for the English pack download to finish before exporting.", "INSTALL_IN_PROGRESS");
+            call.reject("INSTALL_IN_PROGRESS: Wait for the active pack download to finish before exporting.", "INSTALL_IN_PROGRESS");
             return;
         }
         if (!backupInProgress.compareAndSet(false, true)) {
@@ -606,6 +732,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
 
         pendingExportStateJson = bundledStateJson;
         pendingExportIncludeEnglish = includeEnglishPack;
+        pendingExportIncludeExtended = includeExtended;
+        pendingExportAppVersion = appVersion;
+        pendingExportScope = requestedScope;
+        pendingExportSelectedLangs = selectedLangs;
 
         try {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -637,28 +767,58 @@ public class EnglishPackInstallerPlugin extends Plugin {
         final Uri targetUri = result.getData().getData();
         final String stateJson = pendingExportStateJson;
         final boolean includeEnglishRequested = pendingExportIncludeEnglish;
+        final boolean includeExtended = pendingExportIncludeExtended;
+        final String appVersion = pendingExportAppVersion;
+        final String backupScope = pendingExportScope;
+        final Set<String> selectedLangs = pendingExportSelectedLangs;
 
         executor.execute(() -> {
             try {
                 File dir = getPacksDir();
-                File activeDb = new File(dir, ACTIVE_DB_NAME);
-                boolean includeEnglish = includeEnglishRequested && activeDb.exists() && activeDb.length() > 0;
+                List<PackSpec> specsToExport = new ArrayList<>();
+                Map<String, JSObject> summariesByEntry = new HashMap<>();
+                long totalDbBytes = 0L;
 
-                JSObject dbSummary = null;
-                long dbTotalBytes = 0L;
-                if (includeEnglish) {
-                    emitProgress("exporting_backup", 0L, activeDb.length(), "Verifying installed SQLite pack before export...");
-                    dbSummary = validateStagingDatabase(activeDb);
-                    dbTotalBytes = activeDb.length();
+                for (PackSpec spec : ALL_PACK_SPECS) {
+                    if (selectedLangs != null && !selectedLangs.contains(spec.lang)) {
+                        continue;
+                    }
+                    if ("en".equals(spec.lang) && !includeEnglishRequested && selectedLangs == null) {
+                        continue;
+                    }
+                    if ("extended".equals(spec.packLayer) && !includeExtended) {
+                        continue;
+                    }
+                    File dbFile = new File(dir, spec.filename);
+                    if (!dbFile.exists() || dbFile.length() <= 0L) {
+                        continue;
+                    }
+                    emitProgress("exporting_backup", 0L, Math.max(1L, dbFile.length()), "Verifying " + spec.label + " before export...");
+                    JSObject summary = "extended".equals(spec.packLayer)
+                        ? validateExtendedDatabase(dbFile)
+                        : validateStagingDatabase(dbFile);
+                    specsToExport.add(spec);
+                    summariesByEntry.put(spec.archiveEntry, summary);
+                    totalDbBytes += dbFile.length();
                 }
 
                 byte[] stateBytes = stateJson.getBytes(StandardCharsets.UTF_8);
                 String stateSha256 = computeBytesSha256(stateBytes);
 
-                long progressTotal = Math.max(1L, dbTotalBytes + stateBytes.length);
-                emitProgress("exporting_backup", 0L, progressTotal, "Writing offline backup archive...");
+                long progressTotal = Math.max(1L, totalDbBytes + stateBytes.length);
+                emitProgress("exporting_backup", 0L, progressTotal, "Writing universal offline backup archive...");
 
-                String dbSha256 = "";
+                JSONArray packsManifestArr = new JSONArray();
+                List<String> exportedLangsOrdered = new ArrayList<>();
+                Set<String> exportedLangSet = new HashSet<>();
+                boolean includesEnglishCore = false;
+                long englishDbBytes = 0L;
+                String englishDbSha256 = "";
+                JSONObject legacyEnglishPackObj = null;
+
+                long totalWritten = 0L;
+                byte[] buf = new byte[IO_BUFFER_SIZE];
+
                 try (OutputStream rawOut = openDocumentOutputStream(targetUri);
                      ZipOutputStream zos = new ZipOutputStream(rawOut)) {
                     zos.setLevel(Deflater.BEST_SPEED);
@@ -668,59 +828,102 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     zos.putNextEntry(stateEntry);
                     zos.write(stateBytes);
                     zos.closeEntry();
+                    totalWritten += stateBytes.length;
 
-                    // 2. Stream active English SQLite DB once while hashing on-the-fly
-                    if (includeEnglish) {
-                        ZipEntry dbEntry = new ZipEntry(BACKUP_ENTRY_ENGLISH_DB);
+                    // 2. Stream every selected installed SQLite pack once while hashing on-the-fly
+                    for (PackSpec spec : specsToExport) {
+                        File dbFile = new File(dir, spec.filename);
+                        long dbLen = dbFile.length();
+                        ZipEntry dbEntry = new ZipEntry(spec.archiveEntry);
                         zos.putNextEntry(dbEntry);
 
                         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                        byte[] buf = new byte[IO_BUFFER_SIZE];
-                        long written = 0L;
                         long lastEmitMs = 0L;
-
-                        try (InputStream in = new BufferedInputStream(new FileInputStream(activeDb), IO_BUFFER_SIZE)) {
+                        try (InputStream in = new BufferedInputStream(new FileInputStream(dbFile), IO_BUFFER_SIZE)) {
                             int n;
                             while ((n = in.read(buf)) != -1) {
                                 digest.update(buf, 0, n);
                                 zos.write(buf, 0, n);
-                                written += n;
+                                totalWritten += n;
                                 long now = System.currentTimeMillis();
-                                if (now - lastEmitMs >= 200 || written >= dbTotalBytes) {
+                                if (now - lastEmitMs >= 200 || totalWritten >= progressTotal) {
                                     lastEmitMs = now;
-                                    emitProgress("exporting_backup", written, progressTotal, "Archiving offline English dictionary...");
+                                    emitProgress("exporting_backup", Math.min(totalWritten, progressTotal), progressTotal, "Archiving " + spec.label + "...");
                                 }
                             }
                         }
                         zos.closeEntry();
-                        dbSha256 = toHex(digest.digest());
+                        String sha256 = toHex(digest.digest());
+
+                        JSObject dbSummary = summariesByEntry.get(spec.archiveEntry);
+                        JSONObject packObj = new JSONObject();
+                        packObj.put("lang", spec.lang);
+                        packObj.put("packId", spec.packId);
+                        packObj.put("packLayer", spec.packLayer);
+                        packObj.put("filename", spec.filename);
+                        packObj.put("archiveEntry", spec.archiveEntry);
+                        packObj.put("packVersion", dbSummary != null ? dbSummary.optString("pack_version", "") : "");
+                        packObj.put("schemaVersion", dbSummary != null ? dbSummary.optInt("schema_version", 1) : 1);
+                        packObj.put("acceptedEntries", dbSummary != null ? dbSummary.optInt("accepted_entries", 0) : 0);
+                        packObj.put("distinctHeadwords", dbSummary != null ? dbSummary.optInt("distinct_headwords", 0) : 0);
+                        packObj.put("totalSenses", dbSummary != null ? dbSummary.optInt("total_senses", 0) : 0);
+                        packObj.put("corePrimarySenses", dbSummary != null ? dbSummary.optInt("core_primary_senses", dbSummary.optInt("accepted_entries", 0)) : 0);
+                        packObj.put("totalWordForms", dbSummary != null ? dbSummary.optInt("total_word_forms", 0) : 0);
+                        packObj.put("uncompressedBytes", dbLen);
+                        packObj.put("sha256", sha256);
+                        packsManifestArr.put(packObj);
+
+                        if (exportedLangSet.add(spec.lang)) {
+                            exportedLangsOrdered.add(spec.lang);
+                        }
+
+                        if ("en".equals(spec.lang) && "core".equals(spec.packLayer) && dbSummary != null) {
+                            includesEnglishCore = true;
+                            englishDbBytes = dbLen;
+                            englishDbSha256 = sha256;
+                            legacyEnglishPackObj = new JSONObject();
+                            legacyEnglishPackObj.put("packId", spec.packId);
+                            legacyEnglishPackObj.put("packLayer", dbSummary.optString("pack_layer", "core"));
+                            legacyEnglishPackObj.put("datasetVersion", dbSummary.optString("pack_version", ""));
+                            legacyEnglishPackObj.put("schemaVersion", dbSummary.optInt("schema_version", 1));
+                            legacyEnglishPackObj.put("acceptedEntries", dbSummary.optInt("accepted_entries", 0));
+                            legacyEnglishPackObj.put("distinctHeadwords", dbSummary.optInt("distinct_headwords", 0));
+                            legacyEnglishPackObj.put("totalSenses", dbSummary.optInt("total_senses", 0));
+                            legacyEnglishPackObj.put("corePrimarySenses", dbSummary.optInt("core_primary_senses", dbSummary.optInt("accepted_entries", 0)));
+                            legacyEnglishPackObj.put("totalWordForms", dbSummary.optInt("total_word_forms", 0));
+                            legacyEnglishPackObj.put("dbBytes", dbLen);
+                            legacyEnglishPackObj.put("dbSha256", sha256);
+                        }
                     }
 
-                    // 3. Write manifest.json with verified SHA-256 checksums & exact byte sizes
+                    // 3. Write versioned manifest.json
                     JSONObject manifest = new JSONObject();
                     manifest.put("format", BACKUP_FORMAT);
                     manifest.put("formatVersion", BACKUP_FORMAT_VERSION);
+                    manifest.put("appVersion", appVersion);
                     SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
                     isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
                     manifest.put("createdAtIso", isoFmt.format(new Date()));
-                    manifest.put("includesEnglishSqlite", includeEnglish);
+                    manifest.put("backupScope", backupScope);
+                    JSONArray selectedArr = new JSONArray();
+                    if (selectedLangs != null) {
+                        for (String code : selectedLangs) selectedArr.put(code);
+                    } else {
+                        for (String code : new String[] { "en", "ha", "yo", "ff", "ar", "fr", "zh" }) selectedArr.put(code);
+                    }
+                    manifest.put("selectedLanguages", selectedArr);
+                    JSONArray langInvArr = new JSONArray();
+                    for (String code : exportedLangsOrdered) langInvArr.put(code);
+                    manifest.put("languageInventory", langInvArr);
                     manifest.put("bundledStateBytes", stateBytes.length);
                     manifest.put("bundledStateSha256", stateSha256);
-
-                    if (includeEnglish && dbSummary != null) {
-                        JSONObject enObj = new JSONObject();
-                        enObj.put("packId", "en-wiktionary-sqlite");
-                        enObj.put("packLayer", dbSummary.optString("pack_layer", "full"));
-                        enObj.put("datasetVersion", dbSummary.optString("pack_version", ""));
-                        enObj.put("schemaVersion", dbSummary.optInt("schema_version", 1));
-                        enObj.put("acceptedEntries", dbSummary.optInt("accepted_entries", 0));
-                        enObj.put("distinctHeadwords", dbSummary.optInt("distinct_headwords", 0));
-                        enObj.put("totalSenses", dbSummary.optInt("total_senses", 0));
-                        enObj.put("corePrimarySenses", dbSummary.optInt("core_primary_senses", dbSummary.optInt("accepted_entries", 0)));
-                        enObj.put("totalWordForms", dbSummary.optInt("total_word_forms", 0));
-                        enObj.put("dbBytes", dbTotalBytes);
-                        enObj.put("dbSha256", dbSha256);
-                        manifest.put("englishPack", enObj);
+                    manifest.put("packsCount", packsManifestArr.length());
+                    manifest.put("totalUncompressedBytes", totalDbBytes);
+                    manifest.put("packs", packsManifestArr);
+                    // Legacy v1 compatibility fields
+                    manifest.put("includesEnglishSqlite", includesEnglishCore);
+                    if (includesEnglishCore && legacyEnglishPackObj != null) {
+                        manifest.put("englishPack", legacyEnglishPackObj);
                     }
 
                     ZipEntry manifestEntry = new ZipEntry(BACKUP_ENTRY_MANIFEST);
@@ -730,13 +933,19 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     zos.finish();
                 }
 
-                emitProgress("exporting_backup", progressTotal, progressTotal, "Offline backup exported.");
+                emitProgress("exporting_backup", progressTotal, progressTotal, "Universal offline backup exported.");
 
                 JSObject res = new JSObject();
                 res.put("exported", true);
-                res.put("includesEnglishSqlite", includeEnglish);
-                res.put("englishDbBytes", dbTotalBytes);
-                res.put("englishDbSha256", dbSha256);
+                res.put("formatVersion", BACKUP_FORMAT_VERSION);
+                res.put("backupScope", backupScope);
+                res.put("packsCount", packsManifestArr.length());
+                res.put("totalUncompressedBytes", totalDbBytes);
+                res.put("languageInventory", new JSONArray(exportedLangsOrdered));
+                res.put("packs", packsManifestArr);
+                res.put("includesEnglishSqlite", includesEnglishCore);
+                res.put("englishDbBytes", englishDbBytes);
+                res.put("englishDbSha256", englishDbSha256);
                 res.put("bundledStateSha256", stateSha256);
                 res.put("uri", targetUri.toString());
                 call.resolve(res);
@@ -744,22 +953,162 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 call.reject("BACKUP_EXPORT_FAILED: " + e.getMessage(), "BACKUP_EXPORT_FAILED", e);
             } finally {
                 pendingExportStateJson = "";
+                pendingExportSelectedLangs = null;
                 backupInProgress.set(false);
             }
         });
     }
 
     /**
-     * Phase 5: User-controlled offline restore via Android Storage Access Framework (ACTION_OPEN_DOCUMENT).
-     * Reads .lexicabackup ZIP strictly offline via ContentResolver, verifies manifest + SHA-256 + SQLite PRAGMA quick_check,
-     * prevents duplicate overwrites unless replaceExisting=true, and swaps atomically without corrupting active DB on failure.
+     * Read-only inspection of a .lexicabackup archive (v1 or v2) via ACTION_OPEN_DOCUMENT.
+     * Reads only manifest.json without modifying or extracting any database files.
+     */
+    @PluginMethod
+    public void inspectBackup(PluginCall call) {
+        if (!backupInProgress.compareAndSet(false, true)) {
+            call.reject("BACKUP_IN_PROGRESS: Another backup operation is already in progress.", "BACKUP_IN_PROGRESS");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                new String[] { "application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*" }
+            );
+            startActivityForResult(call, intent, "handleInspectBackupResult");
+        } catch (Exception e) {
+            backupInProgress.set(false);
+            call.reject("BACKUP_PICKER_FAILED: " + e.getMessage(), "BACKUP_PICKER_FAILED", e);
+        }
+    }
+
+    @ActivityCallback
+    private void handleInspectBackupResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            backupInProgress.set(false);
+            return;
+        }
+        if (result == null
+                || result.getResultCode() != Activity.RESULT_OK
+                || result.getData() == null
+                || result.getData().getData() == null) {
+            backupInProgress.set(false);
+            call.reject("Backup inspection cancelled.", "BACKUP_CANCELLED");
+            return;
+        }
+
+        final Uri sourceUri = result.getData().getData();
+        executor.execute(() -> {
+            try {
+                String manifestStr = null;
+                try (InputStream rawIn = getContext().getContentResolver().openInputStream(sourceUri)) {
+                    if (rawIn == null) {
+                        throw new IOException("Unable to open selected backup document.");
+                    }
+                    try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(rawIn, IO_BUFFER_SIZE))) {
+                        ZipEntry entry;
+                        while ((entry = zis.getNextEntry()) != null) {
+                            String entryName = entry.getName();
+                            if (!entry.isDirectory() && BACKUP_ENTRY_MANIFEST.equals(entryName)) {
+                                manifestStr = new String(readSmallZipEntry(zis, MAX_JSON_ENTRY_BYTES), StandardCharsets.UTF_8);
+                                zis.closeEntry();
+                                break;
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+                }
+                if (manifestStr == null) {
+                    call.reject("BACKUP_CORRUPTED: Archive is missing manifest.json.", "BACKUP_CORRUPTED");
+                    return;
+                }
+                JSONObject manifest = new JSONObject(manifestStr);
+                int fmtVer = manifest.optInt("formatVersion", 0);
+                if (!BACKUP_FORMAT.equals(manifest.optString("format", ""))
+                        || (fmtVer != BACKUP_FORMAT_VERSION_V1 && fmtVer != BACKUP_FORMAT_VERSION)) {
+                    call.reject("BACKUP_CORRUPTED: Unsupported or invalid Lexica backup format.", "BACKUP_CORRUPTED");
+                    return;
+                }
+
+                JSONArray normalizedPacks = new JSONArray();
+                JSONArray langInv = new JSONArray();
+                Set<String> seenLangs = new HashSet<>();
+                long totalBytes = 0L;
+
+                if (fmtVer == BACKUP_FORMAT_VERSION) {
+                    JSONArray rawPacks = manifest.optJSONArray("packs");
+                    if (rawPacks != null) {
+                        for (int i = 0; i < rawPacks.length(); i++) {
+                            JSONObject p = rawPacks.optJSONObject(i);
+                            if (p == null) continue;
+                            normalizedPacks.put(p);
+                            totalBytes += p.optLong("uncompressedBytes", 0L);
+                            String lang = p.optString("lang", "");
+                            if (!lang.isEmpty() && seenLangs.add(lang)) {
+                                langInv.put(lang);
+                            }
+                        }
+                    }
+                } else if (manifest.optBoolean("includesEnglishSqlite", false)) {
+                    JSONObject enObj = manifest.optJSONObject("englishPack");
+                    if (enObj != null) {
+                        JSONObject p = new JSONObject();
+                        p.put("lang", "en");
+                        p.put("packId", enObj.optString("packId", "en-wiktionary-sqlite"));
+                        p.put("packLayer", "core");
+                        p.put("filename", ACTIVE_DB_NAME);
+                        p.put("archiveEntry", BACKUP_ENTRY_ENGLISH_DB);
+                        p.put("packVersion", enObj.optString("datasetVersion", ""));
+                        p.put("schemaVersion", enObj.optInt("schemaVersion", 1));
+                        p.put("acceptedEntries", enObj.optInt("acceptedEntries", 0));
+                        p.put("distinctHeadwords", enObj.optInt("distinctHeadwords", 0));
+                        p.put("totalSenses", enObj.optInt("totalSenses", 0));
+                        p.put("corePrimarySenses", enObj.optInt("corePrimarySenses", 0));
+                        p.put("totalWordForms", enObj.optInt("totalWordForms", 0));
+                        p.put("uncompressedBytes", enObj.optLong("dbBytes", 0L));
+                        p.put("sha256", enObj.optString("dbSha256", ""));
+                        normalizedPacks.put(p);
+                        totalBytes += enObj.optLong("dbBytes", 0L);
+                        langInv.put("en");
+                    }
+                }
+
+                JSObject res = new JSObject();
+                res.put("format", manifest.optString("format", BACKUP_FORMAT));
+                res.put("formatVersion", fmtVer);
+                res.put("appVersion", manifest.optString("appVersion", "1.1.0"));
+                res.put("createdAtIso", manifest.optString("createdAtIso", ""));
+                res.put("backupScope", manifest.optString("backupScope", fmtVer == 1 ? "legacy-v1" : "full"));
+                res.put("includesEnglishSqlite", manifest.optBoolean("includesEnglishSqlite", false));
+                res.put("languageInventory", langInv);
+                res.put("packs", normalizedPacks);
+                res.put("packsCount", normalizedPacks.length());
+                res.put("totalUncompressedBytes", totalBytes);
+                res.put("uri", sourceUri.toString());
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("BACKUP_INSPECT_FAILED: " + e.getMessage(), "BACKUP_INSPECT_FAILED", e);
+            } finally {
+                backupInProgress.set(false);
+            }
+        });
+    }
+
+    /**
+     * Universal Backup Restore (v1 & v2): user-controlled offline restore via ACTION_OPEN_DOCUMENT.
+     * Supports full and selective restoration across all 7 languages (Core & Extended),
+     * verifies manifest + SHA-256 + byte size + SQLite PRAGMA quick_check before touching any active DB,
+     * and performs an atomic multi-file swap with full .bak rollback on any failure.
      */
     @PluginMethod
     public void importBackup(PluginCall call) {
         boolean replaceExisting = Boolean.TRUE.equals(call.getBoolean("replaceExisting", false));
+        Set<String> restoreLangs = parseLanguageSet(call, "restoreLanguages");
 
         if (installInProgress.get()) {
-            call.reject("INSTALL_IN_PROGRESS: Wait for the English pack download to finish before restoring.", "INSTALL_IN_PROGRESS");
+            call.reject("INSTALL_IN_PROGRESS: Wait for the active pack download to finish before restoring.", "INSTALL_IN_PROGRESS");
             return;
         }
         if (!backupInProgress.compareAndSet(false, true)) {
@@ -768,6 +1117,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         }
 
         pendingImportReplaceExisting = replaceExisting;
+        pendingImportRestoreLangs = restoreLangs;
 
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -781,6 +1131,38 @@ public class EnglishPackInstallerPlugin extends Plugin {
         } catch (Exception e) {
             backupInProgress.set(false);
             call.reject("BACKUP_PICKER_FAILED: " + e.getMessage(), "BACKUP_PICKER_FAILED", e);
+        }
+    }
+
+    private static final class ExtractedEntryInfo {
+        final File stagedFile;
+        final long bytes;
+        final String sha256;
+
+        ExtractedEntryInfo(File stagedFile, long bytes, String sha256) {
+            this.stagedFile = stagedFile;
+            this.bytes = bytes;
+            this.sha256 = sha256;
+        }
+    }
+
+    private static final class VerifiedPackToRestore {
+        final PackSpec spec;
+        final File stagedFile;
+        final File activeDb;
+        final File bakDb;
+        final long bytes;
+        final String sha256;
+        final JSObject summary;
+
+        VerifiedPackToRestore(PackSpec spec, File stagedFile, File activeDb, File bakDb, long bytes, String sha256, JSObject summary) {
+            this.spec = spec;
+            this.stagedFile = stagedFile;
+            this.activeDb = activeDb;
+            this.bakDb = bakDb;
+            this.bytes = bytes;
+            this.sha256 = sha256;
+            this.summary = summary;
         }
     }
 
@@ -801,22 +1183,22 @@ public class EnglishPackInstallerPlugin extends Plugin {
 
         final Uri sourceUri = result.getData().getData();
         final boolean replaceExisting = pendingImportReplaceExisting;
+        final Set<String> restoreLangs = pendingImportRestoreLangs;
 
         executor.execute(() -> {
             File dir = getPacksDir();
-            File activeDb = new File(dir, ACTIVE_DB_NAME);
-            File bakDb = new File(dir, BACKUP_DB_NAME);
-            File stagingDb = new File(dir, "lexica_englishSQLite.backup.tmp.db");
+            File stageDir = new File(dir, BACKUP_STAGE_SUBDIR);
 
             try {
-                deleteIfExists(stagingDb);
+                deleteDirectoryRecursive(stageDir);
+                if (!stageDir.mkdirs() && !stageDir.exists()) {
+                    throw new IOException("Unable to create isolated backup staging directory.");
+                }
                 emitProgress("reading_backup", 0L, 100L, "Reading offline backup archive...");
 
                 String manifestStr = null;
                 byte[] bundledStateBytes = null;
-                boolean extractedDb = false;
-                String extractedDbSha256 = "";
-                long extractedDbBytes = 0L;
+                Map<String, ExtractedEntryInfo> extractedMap = new HashMap<>();
 
                 try (InputStream rawIn = getContext().getContentResolver().openInputStream(sourceUri)) {
                     if (rawIn == null) {
@@ -830,7 +1212,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
                                 zis.closeEntry();
                                 continue;
                             }
-                            if (entryName.contains("..")) {
+                            if (entryName.contains("..") || entryName.contains("\\") || entryName.startsWith("/")) {
                                 throw new IOException("Unsafe path in backup archive: " + entryName);
                             }
 
@@ -839,40 +1221,42 @@ public class EnglishPackInstallerPlugin extends Plugin {
                                 manifestStr = new String(bytes, StandardCharsets.UTF_8);
                             } else if (BACKUP_ENTRY_STATE.equals(entryName)) {
                                 bundledStateBytes = readSmallZipEntry(zis, MAX_JSON_ENTRY_BYTES);
-                            } else if (BACKUP_ENTRY_ENGLISH_DB.equals(entryName)) {
-                                long avail = getAvailableStorageBytes(dir);
-                                long expectedEntrySize = entry.getSize();
-                                if (expectedEntrySize > 0 && avail < expectedEntrySize + STORAGE_SAFETY_MARGIN_BYTES) {
-                                    throw new IOException("Insufficient storage space to restore English SQLite pack.");
-                                }
-                                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                                byte[] buf = new byte[IO_BUFFER_SIZE];
-                                long written = 0L;
-                                long lastEmitMs = 0L;
-                                long progressDenominator = expectedEntrySize > 0 ? expectedEntrySize : 115_000_000L;
-
-                                try (FileOutputStream fos = new FileOutputStream(stagingDb, false)) {
-                                    int n;
-                                    while ((n = zis.read(buf)) != -1) {
-                                        digest.update(buf, 0, n);
-                                        fos.write(buf, 0, n);
-                                        written += n;
-                                        long now = System.currentTimeMillis();
-                                        if (now - lastEmitMs >= 200) {
-                                            lastEmitMs = now;
-                                            emitProgress(
-                                                "reading_backup",
-                                                Math.min(written, progressDenominator),
-                                                progressDenominator,
-                                                "Extracting backup SQLite dictionary..."
-                                            );
-                                        }
+                            } else {
+                                PackSpec spec = findPackSpecByArchiveEntry(entryName);
+                                if (spec != null && (restoreLangs == null || restoreLangs.contains(spec.lang))) {
+                                    long avail = getAvailableStorageBytes(dir);
+                                    long expectedEntrySize = entry.getSize();
+                                    if (expectedEntrySize > 0 && avail < expectedEntrySize + STORAGE_SAFETY_MARGIN_BYTES) {
+                                        throw new IOException("Insufficient storage space to restore " + spec.label + ".");
                                     }
-                                    fos.getFD().sync();
+                                    File stagedFile = new File(stageDir, spec.filename);
+                                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                                    byte[] buf = new byte[IO_BUFFER_SIZE];
+                                    long written = 0L;
+                                    long lastEmitMs = 0L;
+                                    long progressDenominator = expectedEntrySize > 0 ? expectedEntrySize : 60_000_000L;
+
+                                    try (FileOutputStream fos = new FileOutputStream(stagedFile, false)) {
+                                        int n;
+                                        while ((n = zis.read(buf)) != -1) {
+                                            digest.update(buf, 0, n);
+                                            fos.write(buf, 0, n);
+                                            written += n;
+                                            long now = System.currentTimeMillis();
+                                            if (now - lastEmitMs >= 200) {
+                                                lastEmitMs = now;
+                                                emitProgress(
+                                                    "reading_backup",
+                                                    Math.min(written, progressDenominator),
+                                                    progressDenominator,
+                                                    "Extracting " + spec.label + "..."
+                                                );
+                                            }
+                                        }
+                                        fos.getFD().sync();
+                                    }
+                                    extractedMap.put(spec.archiveEntry, new ExtractedEntryInfo(stagedFile, written, toHex(digest.digest())));
                                 }
-                                extractedDb = true;
-                                extractedDbBytes = written;
-                                extractedDbSha256 = toHex(digest.digest());
                             }
                             zis.closeEntry();
                         }
@@ -887,10 +1271,11 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     return;
                 }
 
-                emitProgress("verifying_backup", 50L, 100L, "Verifying backup checksums and structure...");
+                emitProgress("verifying_backup", 35L, 100L, "Verifying backup manifest and checksums...");
                 JSONObject manifest = new JSONObject(manifestStr);
+                int fmtVer = manifest.optInt("formatVersion", 0);
                 if (!BACKUP_FORMAT.equals(manifest.optString("format", ""))
-                        || manifest.optInt("formatVersion", 0) != BACKUP_FORMAT_VERSION) {
+                        || (fmtVer != BACKUP_FORMAT_VERSION_V1 && fmtVer != BACKUP_FORMAT_VERSION)) {
                     call.reject("BACKUP_CORRUPTED: Unsupported or invalid Lexica backup format.", "BACKUP_CORRUPTED");
                     return;
                 }
@@ -906,86 +1291,217 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 }
 
                 String bundledStateJson = new String(bundledStateBytes, StandardCharsets.UTF_8);
-                // Validate bundledStateJson is parseable JSON object
                 new JSONObject(bundledStateJson);
 
-                boolean includesEnglishSqlite = manifest.optBoolean("includesEnglishSqlite", false);
-                JSObject restoredDbSummary = null;
-
-                if (includesEnglishSqlite) {
+                // Normalize v1 or v2 pack descriptors
+                List<JSONObject> declaredPacks = new ArrayList<>();
+                if (fmtVer == BACKUP_FORMAT_VERSION) {
+                    JSONArray rawPacks = manifest.optJSONArray("packs");
+                    if (rawPacks != null) {
+                        for (int i = 0; i < rawPacks.length(); i++) {
+                            JSONObject p = rawPacks.optJSONObject(i);
+                            if (p != null) declaredPacks.add(p);
+                        }
+                    }
+                } else if (manifest.optBoolean("includesEnglishSqlite", false)) {
                     JSONObject enObj = manifest.optJSONObject("englishPack");
-                    if (!extractedDb || !stagingDb.exists() || enObj == null) {
-                        call.reject(
-                            "BACKUP_CORRUPTED: Backup manifest declares English SQLite pack, but archive database is missing.",
-                            "BACKUP_CORRUPTED"
-                        );
+                    if (enObj == null) {
+                        call.reject("BACKUP_CORRUPTED: Legacy v1 manifest declares English pack without metadata.", "BACKUP_CORRUPTED");
                         return;
                     }
-                    long expectedDbBytes = enObj.optLong("dbBytes", -1L);
-                    String expectedDbSha = headerOrEmpty(enObj.optString("dbSha256", ""));
-                    if (!SHA256_HEX_PATTERN.matcher(expectedDbSha).matches()
-                            || expectedDbBytes != extractedDbBytes
-                            || !expectedDbSha.equalsIgnoreCase(extractedDbSha256)) {
-                        call.reject(
-                            "BACKUP_CORRUPTED: English SQLite backup SHA-256 verification failed. Existing dictionary was left untouched.",
-                            "BACKUP_CORRUPTED"
-                        );
-                        return;
-                    }
-
-                    // Validate SQLite integrity before touching active DB
-                    try {
-                        restoredDbSummary = validateStagingDatabase(stagingDb);
-                    } catch (Exception integrityErr) {
-                        call.reject(
-                            "BACKUP_CORRUPTED: Restored SQLite failed PRAGMA quick_check (" + integrityErr.getMessage() + ").",
-                            "BACKUP_CORRUPTED"
-                        );
-                        return;
-                    }
-
-                    // Duplicate / overwrite safeguard
-                    if (activeDb.exists() && activeDb.length() > 0 && !replaceExisting) {
-                        String existingSha = "";
-                        try {
-                            existingSha = computeFileSha256(activeDb);
-                        } catch (Exception ignored) {
-                        }
-                        if (!existingSha.isEmpty() && existingSha.equalsIgnoreCase(extractedDbSha256)) {
-                            call.reject(
-                                "BACKUP_DUPLICATE_PACK: The selected backup matches the already installed English dictionary pack.",
-                                "BACKUP_DUPLICATE_PACK"
-                            );
-                            return;
-                        }
-                        call.reject(
-                            "BACKUP_CONFLICT_EXISTS: An offline English dictionary is already installed. Confirm Replace Existing to overwrite it.",
-                            "BACKUP_CONFLICT_EXISTS"
-                        );
-                        return;
-                    }
-
-                    emitProgress("restoring_backup", 90L, 100L, "Activating restored English SQLite dictionary...");
-                    atomicReplaceDatabase(stagingDb, activeDb, bakDb);
+                    JSONObject normalized = new JSONObject();
+                    normalized.put("lang", "en");
+                    normalized.put("packId", enObj.optString("packId", "en-wiktionary-sqlite"));
+                    normalized.put("packLayer", "core");
+                    normalized.put("filename", ACTIVE_DB_NAME);
+                    normalized.put("archiveEntry", BACKUP_ENTRY_ENGLISH_DB);
+                    normalized.put("uncompressedBytes", enObj.optLong("dbBytes", -1L));
+                    normalized.put("sha256", enObj.optString("dbSha256", ""));
+                    declaredPacks.add(normalized);
                 }
 
-                emitProgress("restoring_backup", 100L, 100L, "Backup restored offline.");
+                List<VerifiedPackToRestore> verifiedPacks = new ArrayList<>();
+                int existingConflictCount = 0;
+                int duplicateMatchCount = 0;
+                List<String> conflictLabels = new ArrayList<>();
+
+                for (JSONObject pObj : declaredPacks) {
+                    String archiveEntry = pObj.optString("archiveEntry", "");
+                    if (archiveEntry.isEmpty()) {
+                        String fn = pObj.optString("filename", "");
+                        PackSpec byFn = findPackSpecByFilename(fn);
+                        if (byFn != null) archiveEntry = byFn.archiveEntry;
+                    }
+                    PackSpec spec = findPackSpecByArchiveEntry(archiveEntry);
+                    if (spec == null) {
+                        call.reject("BACKUP_CORRUPTED: Unrecognized pack entry in backup manifest (" + archiveEntry + ").", "BACKUP_CORRUPTED");
+                        return;
+                    }
+                    if (restoreLangs != null && !restoreLangs.contains(spec.lang)) {
+                        continue;
+                    }
+
+                    ExtractedEntryInfo extracted = extractedMap.get(spec.archiveEntry);
+                    if (extracted == null || !extracted.stagedFile.exists()) {
+                        call.reject("BACKUP_CORRUPTED: Archive is missing declared database " + spec.label + ".", "BACKUP_CORRUPTED");
+                        return;
+                    }
+
+                    long expectedBytes = pObj.optLong("uncompressedBytes", -1L);
+                    String expectedSha = headerOrEmpty(pObj.optString("sha256", ""));
+                    if (!SHA256_HEX_PATTERN.matcher(expectedSha).matches()
+                            || expectedBytes != extracted.bytes
+                            || !expectedSha.equalsIgnoreCase(extracted.sha256)) {
+                        call.reject(
+                            "BACKUP_CORRUPTED: SHA-256 verification failed for " + spec.label + ". Existing dictionaries were left untouched.",
+                            "BACKUP_CORRUPTED"
+                        );
+                        return;
+                    }
+
+                    emitProgress("verifying_backup", 65L, 100L, "Checking SQLite integrity for " + spec.label + "...");
+                    JSObject summary;
+                    try {
+                        summary = "extended".equals(spec.packLayer)
+                            ? validateExtendedDatabase(extracted.stagedFile)
+                            : validateStagingDatabase(extracted.stagedFile);
+                    } catch (Exception integrityErr) {
+                        call.reject(
+                            "BACKUP_CORRUPTED: " + spec.label + " failed PRAGMA quick_check (" + integrityErr.getMessage() + "). Existing dictionaries were left untouched.",
+                            "BACKUP_CORRUPTED"
+                        );
+                        return;
+                    }
+
+                    File activeDb = new File(dir, spec.filename);
+                    File bakDb = new File(stageDir, spec.filename + ".bak");
+                    if (activeDb.exists() && activeDb.length() > 0L && !replaceExisting) {
+                        existingConflictCount += 1;
+                        conflictLabels.add(spec.label);
+                        try {
+                            String existingSha = computeFileSha256(activeDb);
+                            if (existingSha.equalsIgnoreCase(extracted.sha256)) {
+                                duplicateMatchCount += 1;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+
+                    verifiedPacks.add(new VerifiedPackToRestore(spec, extracted.stagedFile, activeDb, bakDb, extracted.bytes, extracted.sha256, summary));
+                }
+
+                if (existingConflictCount > 0 && !replaceExisting) {
+                    if (duplicateMatchCount == verifiedPacks.size() && !verifiedPacks.isEmpty()) {
+                        call.reject(
+                            "BACKUP_DUPLICATE_PACK: The selected backup matches your already installed dictionary packs.",
+                            "BACKUP_DUPLICATE_PACK"
+                        );
+                        return;
+                    }
+                    call.reject(
+                        "BACKUP_CONFLICT_EXISTS: Existing packs already installed (" + String.join(", ", conflictLabels) + "). Confirm Replace Existing to overwrite them.",
+                        "BACKUP_CONFLICT_EXISTS"
+                    );
+                    return;
+                }
+
+                // Atomic multi-file swap with full .bak rollback on ANY failure
+                emitProgress("restoring_backup", 85L, 100L, "Activating verified dictionary packs atomically...");
+                List<VerifiedPackToRestore> backedUp = new ArrayList<>();
+                List<VerifiedPackToRestore> activated = new ArrayList<>();
+                try {
+                    for (VerifiedPackToRestore vp : verifiedPacks) {
+                        if (vp.activeDb.exists()) {
+                            deleteIfExists(vp.bakDb);
+                            if (!vp.activeDb.renameTo(vp.bakDb)) {
+                                throw new IOException("Failed to stage existing " + vp.spec.label + " for rollback.");
+                            }
+                            backedUp.add(vp);
+                        }
+                    }
+                    for (VerifiedPackToRestore vp : verifiedPacks) {
+                        if (!vp.stagedFile.renameTo(vp.activeDb)) {
+                            throw new IOException("Failed to activate restored " + vp.spec.label + ".");
+                        }
+                        activated.add(vp);
+                    }
+                } catch (Exception swapErr) {
+                    // Roll back every activated and backed-up DB in reverse order
+                    for (int i = activated.size() - 1; i >= 0; i--) {
+                        VerifiedPackToRestore vp = activated.get(i);
+                        deleteIfExists(vp.activeDb);
+                    }
+                    for (int i = backedUp.size() - 1; i >= 0; i--) {
+                        VerifiedPackToRestore vp = backedUp.get(i);
+                        if (vp.bakDb.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            vp.bakDb.renameTo(vp.activeDb);
+                        }
+                    }
+                    call.reject(
+                        "BACKUP_IMPORT_FAILED: Atomic restore rolled back safely (" + swapErr.getMessage() + "). Existing dictionaries were preserved.",
+                        "BACKUP_IMPORT_FAILED",
+                        swapErr
+                    );
+                    return;
+                }
+
+                // Clean up .bak files only after all packs succeeded
+                for (VerifiedPackToRestore vp : backedUp) {
+                    deleteIfExists(vp.bakDb);
+                }
+
+                emitProgress("restoring_backup", 100L, 100L, "Offline backup restored and verified.");
+
+                JSONArray restoredPacksArr = new JSONArray();
+                List<String> restoredLangsOrdered = new ArrayList<>();
+                Set<String> restoredLangSet = new HashSet<>();
+                boolean restoredEnglishCore = false;
+                VerifiedPackToRestore englishCorePack = null;
+
+                for (VerifiedPackToRestore vp : verifiedPacks) {
+                    JSONObject item = new JSONObject();
+                    item.put("lang", vp.spec.lang);
+                    item.put("packId", vp.spec.packId);
+                    item.put("packLayer", vp.spec.packLayer);
+                    item.put("filename", vp.spec.filename);
+                    item.put("uncompressedBytes", vp.bytes);
+                    item.put("sha256", vp.sha256);
+                    item.put("datasetVersion", vp.summary.optString("pack_version", ""));
+                    item.put("schemaVersion", vp.summary.optInt("schema_version", 1));
+                    item.put("acceptedEntries", vp.summary.optInt("accepted_entries", 0));
+                    item.put("distinctHeadwords", vp.summary.optInt("distinct_headwords", 0));
+                    item.put("totalSenses", vp.summary.optInt("total_senses", 0));
+                    restoredPacksArr.put(item);
+                    if (restoredLangSet.add(vp.spec.lang)) {
+                        restoredLangsOrdered.add(vp.spec.lang);
+                    }
+                    if ("en".equals(vp.spec.lang) && "core".equals(vp.spec.packLayer)) {
+                        restoredEnglishCore = true;
+                        englishCorePack = vp;
+                    }
+                }
 
                 JSObject res = new JSObject();
                 res.put("restored", true);
-                res.put("includesEnglishSqlite", includesEnglishSqlite);
+                res.put("formatVersion", fmtVer);
+                res.put("includesEnglishSqlite", restoredEnglishCore);
+                res.put("restoredPacks", restoredPacksArr);
+                res.put("restoredLanguages", new JSONArray(restoredLangsOrdered));
+                res.put("restoredPacksCount", verifiedPacks.size());
                 res.put("bundledStateJson", bundledStateJson);
                 res.put("uri", sourceUri.toString());
-                if (includesEnglishSqlite && restoredDbSummary != null) {
-                    res.put("dbPath", activeDb.getAbsolutePath());
-                    res.put("dbSizeBytes", activeDb.length());
-                    populateLayerSummary(res, restoredDbSummary, dir);
+                if (restoredEnglishCore && englishCorePack != null) {
+                    res.put("dbPath", englishCorePack.activeDb.getAbsolutePath());
+                    res.put("dbSizeBytes", englishCorePack.activeDb.length());
+                    populateLayerSummary(res, englishCorePack.summary, dir);
                 }
                 call.resolve(res);
             } catch (Exception e) {
                 call.reject("BACKUP_IMPORT_FAILED: " + e.getMessage(), "BACKUP_IMPORT_FAILED", e);
             } finally {
-                deleteIfExists(stagingDb);
+                deleteDirectoryRecursive(stageDir);
+                pendingImportRestoreLangs = null;
                 backupInProgress.set(false);
             }
         });
@@ -1296,6 +1812,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         boolean isAr = dbPath.contains("arabic");
         boolean isFr = dbPath.contains("french");
         boolean isFf = dbPath.contains("fulfulde");
+        boolean isZh = dbPath.contains("chinese");
         File extDb = new File(
             packsDir,
             isHa
@@ -1306,7 +1823,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         ? "lexica_arabic_extended.db"
                         : (isFr
                             ? "lexica_french_extended.db"
-                            : (isFf ? "lexica_fulfulde_extended.db" : EXTENDED_DB_NAME))))
+                            : (isFf
+                                ? "lexica_fulfulde_extended.db"
+                                : (isZh ? "lexica_chinese_extended.db" : EXTENDED_DB_NAME)))))
         );
         boolean extInstalled = false;
         int resolvedTotalSenses = "core".equals(packLayer) ? corePrimarySenses : metaSummary.optInt("total_senses", corePrimarySenses);

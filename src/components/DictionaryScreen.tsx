@@ -32,6 +32,10 @@ import { FULFULDE_PACK_MANIFEST, isFulfuldeSqliteIntegrationEnabled } from '../c
 import { fulfuldePackService, type FulfuldePackStatus } from '../services/fulfuldePackService';
 import { fulfuldeSqliteRepo } from '../services/fulfuldeSqliteRepository';
 import { searchFulfuldeStandardUnified } from '../services/fulfuldeSearchCoordinator';
+import { CHINESE_PACK_MANIFEST, isChineseSqliteIntegrationEnabled } from '../config/chineseDictionaryConfig';
+import { chinesePackService, type ChinesePackStatus } from '../services/chinesePackService';
+import { chineseSqliteRepo } from '../services/chineseSqliteRepository';
+import { searchChineseStandardUnified } from '../services/chineseSearchCoordinator';
 import {
   getUiCopy,
   formatText,
@@ -794,6 +798,134 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     }
   };
 
+  // Chinese SQLite integration
+  const [chinesePackStatus, setChinesePackStatus] = useState<ChinesePackStatus>(() =>
+    chinesePackService.getCachedStatus()
+  );
+  const [asyncChineseResponse, setAsyncChineseResponse] = useState<StandardSearchResponse | null>(null);
+  const [isChineseLoading, setIsChineseLoading] = useState(false);
+  const [isLoadingMoreChinese, setIsLoadingMoreChinese] = useState(false);
+  const [chineseRetryTick, setChineseRetryTick] = useState(0);
+  const [strictChineseTones, setStrictChineseTones] = useState(false);
+  const [chineseEntryKind, setChineseEntryKind] = useState<'all' | 'word' | 'character' | 'expression'>('all');
+  const [chineseSegments, setChineseSegments] = useState<Array<{ text: string; pinyin?: string; definition?: string; entryId?: string }>>([]);
+  const chineseRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    return chinesePackService.subscribeStatus((status) => {
+      setChinesePackStatus(status);
+    });
+  }, []);
+
+  const useChineseSqlitePath =
+    dictionaryMode === 'standard' && sourceLang === 'zh' && isChineseSqliteIntegrationEnabled();
+
+  useEffect(() => {
+    if (!useChineseSqlitePath) {
+      chineseRequestIdRef.current += 1;
+      setAsyncChineseResponse(null);
+      setIsChineseLoading(false);
+      setChineseSegments([]);
+      return;
+    }
+
+    let cancelled = false;
+    const requestId = ++chineseRequestIdRef.current;
+    setIsChineseLoading(true);
+
+    const runSearch = async () => {
+      try {
+        const trimmed = query.trim();
+        const res = await searchChineseStandardUnified(query, {
+          strictDiacritics: strictChineseTones,
+          entryKind: chineseEntryKind,
+          partOfSpeech: selectedPartOfSpeech,
+          letter: selectedLetter,
+          limit: 20,
+          offset: 0,
+        });
+        let segs: Array<{ text: string; pinyin?: string; definition?: string; entryId?: string }> = [];
+        if (chineseSqliteRepo.isPackActive() && trimmed.length >= 2 && /[\u4e00-\u9fff]/.test(trimmed)) {
+          try {
+            const rawSegs = await chineseSqliteRepo.segmentSentence(trimmed);
+            if (rawSegs.length > 1) {
+              segs = rawSegs.map((text) => ({ text }));
+            }
+          } catch {
+            segs = [];
+          }
+        }
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setAsyncChineseResponse(res);
+          setChineseSegments(segs);
+        }
+      } catch (err) {
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setAsyncChineseResponse({
+            status: 'error',
+            language: 'zh',
+            query: query.trim(),
+            results: [],
+            engineSource: 'sqlite-zh',
+            message: err instanceof Error ? err.message : 'Unable to query Chinese SQLite dictionary.',
+          });
+          setChineseSegments([]);
+        }
+      } finally {
+        if (!cancelled && requestId === chineseRequestIdRef.current) {
+          setIsChineseLoading(false);
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      void runSearch();
+    }, 100);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    useChineseSqlitePath,
+    query,
+    strictChineseTones,
+    chineseEntryKind,
+    selectedPartOfSpeech,
+    selectedLetter,
+    chinesePackStatus.installed,
+    chinesePackStatus.extendedInstalled,
+    chineseRetryTick,
+  ]);
+
+  const handleLoadMoreChinese = async () => {
+    if (!asyncChineseResponse?.hasMore || isLoadingMoreChinese) return;
+    setIsLoadingMoreChinese(true);
+    try {
+      const nextOffset = asyncChineseResponse.results.length;
+      const nextPage = await searchChineseStandardUnified(query, {
+        strictDiacritics: strictChineseTones,
+        entryKind: chineseEntryKind,
+        partOfSpeech: selectedPartOfSpeech,
+        letter: selectedLetter,
+        limit: 20,
+        offset: nextOffset,
+      });
+      setAsyncChineseResponse((prev) => {
+        if (!prev) return nextPage;
+        const existingIds = new Set(prev.results.map((r) => r.entry.id));
+        const merged = [...prev.results, ...nextPage.results.filter((r) => !existingIds.has(r.entry.id))];
+        return {
+          ...nextPage,
+          results: merged,
+          hasMore: nextPage.hasMore,
+        };
+      });
+    } finally {
+      setIsLoadingMoreChinese(false);
+    }
+  };
+
   useEffect(() => {
     if (initialQuery) {
       setQuery(initialQuery);
@@ -911,6 +1043,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     if (sourceLang === 'ar' && isArabicSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'fr' && isFrenchSqliteIntegrationEnabled()) return null;
     if (sourceLang === 'ff' && isFulfuldeSqliteIntegrationEnabled()) return null;
+    if (sourceLang === 'zh' && isChineseSqliteIntegrationEnabled()) return null;
     return dictionaryDb.searchStandard(query, sourceLang, {
       partOfSpeech: selectedPartOfSpeech,
       letter: selectedLetter,
@@ -923,7 +1056,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
     useYorubaSqlitePath ? asyncYorubaResponse :
     useArabicSqlitePath ? asyncArabicResponse :
     useFrenchSqlitePath ? asyncFrenchResponse :
-    useFulfuldeSqlitePath ? asyncFulfuldeResponse : syncStandardResponse;
+    useFulfuldeSqlitePath ? asyncFulfuldeResponse :
+    useChineseSqlitePath ? asyncChineseResponse : syncStandardResponse;
 
   const multilingualResponse: MultilingualSearchResponse | null = useMemo(() => {
     if (dictionaryMode !== 'multilingual') return null;
@@ -1268,15 +1402,49 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                 {strictFulfuldeOrthography ? 'Exact hooked/accents' : 'Flexible orthography'}
               </button>
             )}
+            {useChineseSqlitePath && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStrictChineseTones((prev) => !prev)}
+                  className={`text-[10px] font-semibold px-2 py-1 rounded-lg border transition-colors cursor-pointer ${
+                    strictChineseTones
+                      ? 'bg-[#1B382B] text-white border-[#1B382B]'
+                      : 'bg-white dark:bg-[#162720] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                  title="Toggle exact Pinyin tone matching vs toneless/numbered Pinyin search"
+                >
+                  {strictChineseTones ? 'Exact tones' : 'Flexible Pinyin'}
+                </button>
+                <select
+                  value={chineseEntryKind}
+                  onChange={(e) =>
+                    setChineseEntryKind(e.target.value as 'all' | 'word' | 'character' | 'expression')
+                  }
+                  aria-label="Filter Chinese entry type"
+                  className="text-[10px] font-semibold px-2 py-1 rounded-lg border bg-white dark:bg-[#162720] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 cursor-pointer"
+                >
+                  <option value="all">All types</option>
+                  <option value="word">Words</option>
+                  <option value="character">Characters</option>
+                  <option value="expression">Expressions</option>
+                </select>
+              </div>
+            )}
             {dictionaryMode === 'standard' &&
               (standardResponse?.engineSource === 'sqlite-en' ||
                 standardResponse?.engineSource === 'sqlite-ha' ||
                 standardResponse?.engineSource === 'sqlite-yo' ||
                 standardResponse?.engineSource === 'sqlite-ar' ||
                 standardResponse?.engineSource === 'sqlite-fr' ||
-                standardResponse?.engineSource === 'sqlite-ff') && (
+                standardResponse?.engineSource === 'sqlite-ff' ||
+                standardResponse?.engineSource === 'sqlite-zh') && (
               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
-                {standardResponse.engineSource === 'sqlite-en' ? 'Wiktionary' : 'Open Lexicon · SQLite'}
+                {standardResponse.engineSource === 'sqlite-en'
+                  ? 'Wiktionary'
+                  : standardResponse.engineSource === 'sqlite-zh'
+                    ? 'CC-CEDICT · Kaikki'
+                    : 'Open Lexicon · SQLite'}
               </span>
             )}
             <span>
@@ -1287,6 +1455,30 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             </span>
           </div>
         </div>
+
+        {useChineseSqlitePath && chineseSegments.length > 1 && (
+          <div className="p-3 rounded-2xl bg-[#EEF4F0]/80 dark:bg-[#172B22] border border-[#204031]/15 dark:border-[#7E9E88]/25 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#204031] dark:text-[#7E9E88]">
+              Segments:
+            </span>
+            {chineseSegments.map((seg, idx) => (
+              <button
+                key={`${seg.text}-${idx}`}
+                type="button"
+                onClick={() => setQuery(seg.text)}
+                className="px-2 py-1 rounded-lg bg-white dark:bg-[#15231D] border border-slate-200/80 dark:border-slate-700 hover:border-[#204031] cursor-pointer"
+                title={seg.definition || seg.text}
+              >
+                <span className="font-bold text-slate-900 dark:text-slate-100">{seg.text}</span>
+                {seg.pinyin && (
+                  <span className="text-[10px] text-[#345E4C] dark:text-[#7E9E88] ms-1">
+                    {seg.pinyin}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Alphabet Browse Bar */}
         {!query.trim() && availableLetters.length > 1 && (
@@ -1390,11 +1582,22 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                             {entry.verbGroup}
                           </span>
                         )}
+                        {entry.sourceLang === 'zh' && entry.entryKind && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88] capitalize">
+                            {entry.entryKind}
+                          </span>
+                        )}
+                        {entry.sourceLang === 'zh' && entry.measureWords && entry.measureWords.length > 0 && (
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[#C47248] dark:text-[#E28D70]">
+                            CL: {entry.measureWords.slice(0, 2).join(', ')}
+                          </span>
+                        )}
                         {(entry.sourceLang === 'ha' ||
                           entry.sourceLang === 'yo' ||
                           entry.sourceLang === 'ar' ||
                           entry.sourceLang === 'fr' ||
-                          entry.sourceLang === 'ff') &&
+                          entry.sourceLang === 'ff' ||
+                          entry.sourceLang === 'zh') &&
                           entry.hasConflict && (
                           <span className="text-[10px] font-medium text-[#C47248] dark:text-[#E28D70]">
                             · Review flagged
@@ -1402,7 +1605,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-baseline gap-2.5">
+                      <div className="flex flex-wrap items-baseline gap-2.5">
                         <h3
                           className={`text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-50 ${
                             entryMeta.direction === 'rtl'
@@ -1417,6 +1620,17 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                         {entry.headwordScriptVariant && (
                           <span className="text-xs text-[#C47248] dark:text-[#E28D70] font-medium">
                             [{entry.headwordScriptVariant.text}]
+                          </span>
+                        )}
+
+                        {entry.sourceLang === 'zh' && entry.pinyin && (
+                          <span className="text-xs font-semibold text-[#345E4C] dark:text-[#7E9E88]">
+                            {entry.pinyin}
+                          </span>
+                        )}
+                        {entry.sourceLang === 'zh' && entry.bopomofo && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {entry.bopomofo}
                           </span>
                         )}
                       </div>
@@ -1719,7 +1933,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
               standardResponse?.engineSource === 'sqlite-yo' ||
               standardResponse?.engineSource === 'sqlite-ar' ||
               standardResponse?.engineSource === 'sqlite-fr' ||
-              standardResponse?.engineSource === 'sqlite-ff') &&
+              standardResponse?.engineSource === 'sqlite-ff' ||
+              standardResponse?.engineSource === 'sqlite-zh') &&
             standardResponse.hasMore && (
               <div className="pt-2 flex justify-center">
                 <button
@@ -1730,7 +1945,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                     isLoadingMoreYoruba ||
                     isLoadingMoreArabic ||
                     isLoadingMoreFrench ||
-                    isLoadingMoreFulfulde
+                    isLoadingMoreFulfulde ||
+                    isLoadingMoreChinese
                   }
                   onClick={
                     standardResponse?.engineSource === 'sqlite-en'
@@ -1743,7 +1959,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                             ? handleLoadMoreArabic
                             : standardResponse?.engineSource === 'sqlite-fr'
                               ? handleLoadMoreFrench
-                              : handleLoadMoreFulfulde
+                              : standardResponse?.engineSource === 'sqlite-zh'
+                                ? handleLoadMoreChinese
+                                : handleLoadMoreFulfulde
                   }
                   className="px-5 py-2.5 rounded-xl bg-white dark:bg-[#15231D] border border-slate-200 dark:border-slate-700 hover:border-[#204031] dark:hover:border-[#7E9E88] text-xs font-semibold text-[#204031] dark:text-[#7E9E88] shadow-xs cursor-pointer transition-all disabled:opacity-60"
                 >
@@ -1752,7 +1970,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                   isLoadingMoreYoruba ||
                   isLoadingMoreArabic ||
                   isLoadingMoreFrench ||
-                  isLoadingMoreFulfulde
+                  isLoadingMoreFulfulde ||
+                  isLoadingMoreChinese
                     ? 'Loading more entries...'
                     : `Load more (${standardResponse.results.length.toLocaleString()} of ${(standardResponse.totalCount || 0).toLocaleString()})`}
                 </button>
@@ -1764,7 +1983,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             (isYorubaLoading && useYorubaSqlitePath) ||
             (isArabicLoading && useArabicSqlitePath) ||
             (isFrenchLoading && useFrenchSqlitePath) ||
-            (isFulfuldeLoading && useFulfuldeSqlitePath)) &&
+            (isFulfuldeLoading && useFulfuldeSqlitePath) ||
+            (isChineseLoading && useChineseSqlitePath)) &&
             activeCount === 0 && (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               {useHausaSqlitePath
@@ -1777,7 +1997,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                       ? 'Querying offline French dictionary...'
                       : useFulfuldeSqlitePath
                         ? 'Querying offline Fulfulde dictionary...'
-                        : 'Querying offline English dictionary...'}
+                        : useChineseSqlitePath
+                          ? 'Querying offline Chinese dictionary...'
+                          : 'Querying offline English dictionary...'}
             </div>
           )}
 
@@ -1788,6 +2010,7 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
             !isArabicLoading &&
             !isFrenchLoading &&
             !isFulfuldeLoading &&
+            !isChineseLoading &&
             activeCount === 0 && (
             <div className="py-12 px-4 text-center rounded-2xl bg-white dark:bg-[#15231D] border border-dashed border-slate-200 dark:border-slate-800 space-y-3">
               {activeStatus === 'language_not_installed' || activeStatus === 'error' ? (
@@ -1808,7 +2031,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                     sourceLang === 'yo' ||
                     sourceLang === 'ar' ||
                     sourceLang === 'fr' ||
-                    sourceLang === 'ff') &&
+                    sourceLang === 'ff' ||
+                    sourceLang === 'zh') &&
                   standardResponse?.message
                     ? standardResponse.message
                     : activeStatus === 'error' && standardResponse?.message
@@ -1835,7 +2059,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                             ? `Install French Pack (${(FRENCH_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB)`
                             : sourceLang === 'ff' && fulfuldePackService.isNativeAndroid()
                               ? `Install Fulfulde Pack (${(FULFULDE_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(2)} MB)`
-                              : copy.statuses.openLanguageLibrary}
+                              : sourceLang === 'zh' && chinesePackService.isNativeAndroid()
+                                ? `Install Chinese Pack (${(CHINESE_PACK_MANIFEST.compressedSizeBytes / (1024 * 1024)).toFixed(1)} MB)`
+                                : copy.statuses.openLanguageLibrary}
                 </button>
               )}
 
@@ -1845,7 +2071,8 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                   useYorubaSqlitePath ||
                   useArabicSqlitePath ||
                   useFrenchSqlitePath ||
-                  useFulfuldeSqlitePath) && (
+                  useFulfuldeSqlitePath ||
+                  useChineseSqlitePath) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -1859,7 +2086,9 @@ export const DictionaryScreen: React.FC<DictionaryScreenProps> = ({
                             ? setFrenchRetryTick((t) => t + 1)
                             : useFulfuldeSqlitePath
                               ? setFulfuldeRetryTick((t) => t + 1)
-                              : setEnglishRetryTick((t) => t + 1)
+                              : useChineseSqlitePath
+                                ? setChineseRetryTick((t) => t + 1)
+                                : setEnglishRetryTick((t) => t + 1)
                   }
                   className="px-4 py-2 rounded-xl bg-[#1B382B] text-white text-xs font-semibold cursor-pointer hover:bg-[#142A20] transition-all"
                 >

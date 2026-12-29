@@ -61,8 +61,31 @@ export interface DeviceMemoryMetrics {
   lowMemory: boolean;
 }
 
+export interface BackupPackDescriptor {
+  lang: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
+  packId: string;
+  packLayer: 'core' | 'extended';
+  filename: string;
+  archiveEntry: string;
+  packVersion: string;
+  schemaVersion: number;
+  acceptedEntries: number;
+  distinctHeadwords: number;
+  totalSenses: number;
+  corePrimarySenses?: number;
+  totalWordForms?: number;
+  uncompressedBytes: number;
+  sha256: string;
+}
+
 export interface NativeBackupExportResult {
   exported: boolean;
+  formatVersion?: number;
+  backupScope?: 'full' | 'selective';
+  packsCount?: number;
+  totalUncompressedBytes?: number;
+  languageInventory?: string[];
+  packs?: BackupPackDescriptor[];
   includesEnglishSqlite: boolean;
   englishDbBytes: number;
   englishDbSha256: string;
@@ -70,9 +93,27 @@ export interface NativeBackupExportResult {
   uri: string;
 }
 
+export interface NativeBackupInspectResult {
+  format: string;
+  formatVersion: number;
+  appVersion: string;
+  createdAtIso: string;
+  backupScope: string;
+  includesEnglishSqlite: boolean;
+  languageInventory: string[];
+  packs: BackupPackDescriptor[];
+  packsCount: number;
+  totalUncompressedBytes: number;
+  uri?: string;
+}
+
 export interface NativeBackupImportResult extends Partial<EnglishPackStatus> {
   restored: boolean;
+  formatVersion?: number;
   includesEnglishSqlite: boolean;
+  restoredPacks?: Partial<BackupPackDescriptor>[];
+  restoredLanguages?: string[];
+  restoredPacksCount?: number;
   bundledStateJson: string;
   uri?: string;
 }
@@ -96,10 +137,16 @@ export interface EnglishPackInstallerNative {
   exportBackup?(options: {
     bundledStateJson: string;
     includeEnglishPack?: boolean;
+    includeExtended?: boolean;
+    selectedLanguages?: string[];
+    backupScope?: 'full' | 'selective';
+    appVersion?: string;
     suggestedFileName?: string;
   }): Promise<NativeBackupExportResult>;
+  inspectBackup?(): Promise<NativeBackupInspectResult>;
   importBackup?(options: {
     replaceExisting?: boolean;
+    restoreLanguages?: string[];
   }): Promise<NativeBackupImportResult>;
   addListener(
     eventName: 'packInstallProgress',
@@ -549,7 +596,11 @@ class EnglishPackService {
 
   public async exportBackupNative(options: {
     bundledStateJson: string;
-    includeEnglishPack: boolean;
+    includeEnglishPack?: boolean;
+    includeExtended?: boolean;
+    selectedLanguages?: string[];
+    backupScope?: 'full' | 'selective';
+    appVersion?: string;
     suggestedFileName: string;
   }): Promise<NativeBackupExportResult> {
     if (!this.isNativeAndroid() || !this.nativeBridge.exportBackup) {
@@ -563,7 +614,21 @@ class EnglishPackService {
     }
   }
 
-  public async importBackupNative(options: { replaceExisting: boolean }): Promise<NativeBackupImportResult> {
+  public async inspectBackupNative(): Promise<NativeBackupInspectResult> {
+    if (!this.isNativeAndroid() || !this.nativeBridge.inspectBackup) {
+      throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Android SAF backup inspection requires native Android.');
+    }
+    try {
+      return await this.nativeBridge.inspectBackup();
+    } catch (err) {
+      throw this.normalizeNativeError(err);
+    }
+  }
+
+  public async importBackupNative(options: {
+    replaceExisting: boolean;
+    restoreLanguages?: string[];
+  }): Promise<NativeBackupImportResult> {
     if (!this.isNativeAndroid() || !this.nativeBridge.importBackup) {
       throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Android SAF backup restore requires native Android.');
     }

@@ -5,11 +5,42 @@ import { StorageService } from './storageService';
 import {
   englishPackService,
   EnglishPackInstallError,
+  type BackupPackDescriptor,
 } from './englishPackService';
+import { hausaPackService } from './hausaPackService';
+import { yorubaPackService } from './yorubaPackService';
+import { fulfuldePackService } from './fulfuldePackService';
+import { arabicPackService } from './arabicPackService';
+import { frenchPackService } from './frenchPackService';
+import { chinesePackService } from './chinesePackService';
 
 export const LEXICA_BACKUP_FORMAT = 'lexica-offline-backup';
-export const LEXICA_BACKUP_STATE_VERSION = 1;
-const BUNDLED_LANGUAGES: LanguageCode[] = ['en', 'ha', 'yo', 'ff', 'ar', 'fr', 'zh'];
+export const LEXICA_BACKUP_FORMAT_VERSION = 2;
+export const LEXICA_BACKUP_STATE_VERSION = 2;
+export const LEXICA_APP_VERSION = '1.2.0';
+export const ALL_BACKUP_LANGUAGES: LanguageCode[] = ['en', 'ha', 'yo', 'ff', 'ar', 'fr', 'zh'];
+
+export const BACKUP_LANGUAGE_LABELS: Record<LanguageCode, string> = {
+  en: 'English',
+  ha: 'Hausa',
+  yo: 'Yoruba',
+  ff: 'Fulfulde',
+  ar: 'Arabic',
+  fr: 'French',
+  zh: 'Chinese',
+};
+
+export interface InstalledSqlitePackInventoryItem {
+  lang: LanguageCode;
+  label: string;
+  coreInstalled: boolean;
+  extendedInstalled: boolean;
+  coreBytes: number;
+  extendedBytes: number;
+  coreEntries: number;
+  datasetVersion: string;
+  schemaVersion: number;
+}
 
 export interface LexicaBundledBackupState {
   format: typeof LEXICA_BACKUP_FORMAT;
@@ -29,10 +60,30 @@ export interface LexicaBundledBackupState {
   };
 }
 
+export interface UniversalBackupManifest {
+  format: typeof LEXICA_BACKUP_FORMAT;
+  formatVersion: 1 | 2;
+  appVersion: string;
+  createdAtIso: string;
+  backupScope: 'full' | 'selective' | 'legacy-v1';
+  selectedLanguages: LanguageCode[];
+  languageInventory: LanguageCode[];
+  bundledStateBytes: number;
+  bundledStateSha256: string;
+  packsCount: number;
+  totalUncompressedBytes: number;
+  packs: BackupPackDescriptor[];
+  includesEnglishSqlite: boolean;
+}
+
 export interface WebBackupEnvelope {
   format: typeof LEXICA_BACKUP_FORMAT;
-  formatVersion: 1;
+  formatVersion: 1 | 2;
+  appVersion?: string;
   createdAtIso: string;
+  backupScope?: 'full' | 'selective';
+  selectedLanguages?: LanguageCode[];
+  languageInventory?: LanguageCode[];
   includesEnglishSqlite: boolean;
   bundledStateSha256: string;
   bundledStateBytes: number;
@@ -41,6 +92,12 @@ export interface WebBackupEnvelope {
 
 export interface BackupExportSummary {
   mode: 'android-saf' | 'web-file';
+  formatVersion: number;
+  backupScope: 'full' | 'selective';
+  packsCount: number;
+  totalUncompressedBytes: number;
+  languageInventory: LanguageCode[];
+  packs: BackupPackDescriptor[];
   includesEnglishSqlite: boolean;
   englishDbBytes: number;
   englishDbSha256: string;
@@ -48,10 +105,27 @@ export interface BackupExportSummary {
   fileNameOrUri: string;
 }
 
+export interface BackupInspectSummary {
+  mode: 'android-saf' | 'web-file';
+  formatVersion: number;
+  appVersion: string;
+  createdAtIso: string;
+  backupScope: string;
+  languageInventory: LanguageCode[];
+  packs: BackupPackDescriptor[];
+  packsCount: number;
+  totalUncompressedBytes: number;
+  includesEnglishSqlite: boolean;
+  uri?: string;
+}
+
 export interface BackupRestoreSummary {
   mode: 'android-saf' | 'web-file';
+  formatVersion: number;
   includesEnglishSqlite: boolean;
   restoredPackCount: number;
+  restoredLanguages: LanguageCode[];
+  restoredSqlitePacksCount: number;
   restoredSavedWordsCount: number;
   restoredCollectionsCount: number;
   englishDatasetVersion: string;
@@ -69,20 +143,101 @@ export async function sha256HexUtf8(input: string): Promise<string> {
   throw new Error('Web Crypto SHA-256 is unavailable in this runtime.');
 }
 
-export function buildBundledStatePayload(): LexicaBundledBackupState {
+/**
+ * Returns live status across all 7 SQLite language pack services (Core & Extended).
+ */
+export function getInstalledSqlitePackInventory(): InstalledSqlitePackInventoryItem[] {
+  const en = englishPackService.getCachedStatus();
+  const ha = hausaPackService.getCachedStatus();
+  const yo = yorubaPackService.getCachedStatus();
+  const ff = fulfuldePackService.getCachedStatus();
+  const ar = arabicPackService.getCachedStatus();
+  const fr = frenchPackService.getCachedStatus();
+  const zh = chinesePackService.getCachedStatus();
+
+  const items: Array<{ lang: LanguageCode; st: typeof en }> = [
+    { lang: 'en', st: en },
+    { lang: 'ha', st: ha },
+    { lang: 'yo', st: yo },
+    { lang: 'ff', st: ff },
+    { lang: 'ar', st: ar },
+    { lang: 'fr', st: fr },
+    { lang: 'zh', st: zh },
+  ];
+
+  return items.map(({ lang, st }) => ({
+    lang,
+    label: BACKUP_LANGUAGE_LABELS[lang],
+    coreInstalled: Boolean(st.installed),
+    extendedInstalled: Boolean(st.extendedInstalled),
+    coreBytes: Number(st.dbSizeBytes || 0),
+    extendedBytes: Number(st.extendedDbSizeBytes || 0),
+    coreEntries: Number(st.acceptedEntries || 0),
+    datasetVersion: st.datasetVersion || '',
+    schemaVersion: Number(st.schemaVersion || 0),
+  }));
+}
+
+/**
+ * Refreshes every language pack service from actual SQLite files on disk.
+ */
+export async function refreshAllLanguagePackStatuses(): Promise<Record<LanguageCode, boolean>> {
+  const results = await Promise.allSettled([
+    englishPackService.refreshStatus(),
+    hausaPackService.refreshStatus(),
+    yorubaPackService.refreshStatus(),
+    fulfuldePackService.refreshStatus(),
+    arabicPackService.refreshStatus(),
+    frenchPackService.refreshStatus(),
+    chinesePackService.refreshStatus(),
+  ]);
+
+  const map: Record<LanguageCode, boolean> = {
+    en: false,
+    ha: false,
+    yo: false,
+    ff: false,
+    ar: false,
+    fr: false,
+    zh: false,
+  };
+  const order: LanguageCode[] = ['en', 'ha', 'yo', 'ff', 'ar', 'fr', 'zh'];
+  results.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      map[order[idx]] = Boolean(res.value.installed);
+    }
+  });
+  return map;
+}
+
+export function buildBundledStatePayload(selectedLanguages?: LanguageCode[]): LexicaBundledBackupState {
   const prefs = StorageService.getPreferences();
   const liveStats = dictionaryDb.getLanguagePackStats();
   const collections = StorageService.getCollections();
+  const sqliteInventory = new Map(getInstalledSqlitePackInventory().map((item) => [item.lang, item]));
+  const filterSet = selectedLanguages && selectedLanguages.length > 0 ? new Set(selectedLanguages) : null;
 
   const installedPacks: Partial<Record<LanguageCode, InstalledPack>> = {};
-  for (const code of BUNDLED_LANGUAGES) {
+  for (const code of ALL_BACKUP_LANGUAGES) {
+    if (filterSet && !filterSet.has(code)) {
+      continue;
+    }
     const existing = prefs.installedPacks?.[code];
     const stat = liveStats[code];
+    const sqliteItem = sqliteInventory.get(code);
+    const isInstalled = englishPackService.isNativeAndroid()
+      ? Boolean(sqliteItem?.coreInstalled)
+      : existing
+        ? Boolean(existing.installed)
+        : stat?.isInstalled ?? false;
     installedPacks[code] = {
       code,
-      installed: existing ? Boolean(existing.installed) : stat?.isInstalled ?? true,
-      version: stat?.datasetVersion || existing?.version || '2026.4.0',
-      sizeMb: stat?.actualSizeMb ?? existing?.sizeMb ?? 0.24,
+      installed: isInstalled,
+      version: sqliteItem?.datasetVersion || stat?.datasetVersion || existing?.version || '2026.4.0',
+      sizeMb:
+        sqliteItem && sqliteItem.coreBytes > 0
+          ? Number((sqliteItem.coreBytes / (1024 * 1024)).toFixed(2))
+          : stat?.actualSizeMb ?? existing?.sizeMb ?? 0.24,
       downloadDate: existing?.downloadDate,
     };
   }
@@ -106,7 +261,18 @@ export function buildBundledStatePayload(): LexicaBundledBackupState {
   };
 }
 
-export function validateAndApplyBundledStateJson(jsonText: string): {
+/**
+ * Applies user preferences, saved words, collections, and pack metadata.
+ * On native Android, pass `verifiedInstalledOverride` from actual SQLite files on disk so a pack
+ * is NEVER marked installed merely because its name appears in the backup manifest.
+ */
+export function validateAndApplyBundledStateJson(
+  jsonText: string,
+  options?: {
+    verifiedInstalledOverride?: Partial<Record<LanguageCode, boolean>>;
+    restoreLanguages?: LanguageCode[];
+  }
+): {
   restoredPackCount: number;
   restoredSavedWordsCount: number;
   restoredCollectionsCount: number;
@@ -137,16 +303,29 @@ export function validateAndApplyBundledStateJson(jsonText: string): {
 
   const currentPrefs = StorageService.getPreferences();
   const nextInstalledPacks = { ...currentPrefs.installedPacks };
+  const restoreFilter =
+    options?.restoreLanguages && options.restoreLanguages.length > 0
+      ? new Set(options.restoreLanguages)
+      : null;
   let restoredPackCount = 0;
 
-  for (const code of BUNDLED_LANGUAGES) {
+  for (const code of ALL_BACKUP_LANGUAGES) {
+    if (restoreFilter && !restoreFilter.has(code)) {
+      continue;
+    }
     const packMeta = parsed.installedPacks[code];
-    if (packMeta && typeof packMeta === 'object') {
-      const isInstalled = Boolean(packMeta.installed);
+    const hasVerifiedOverride =
+      options?.verifiedInstalledOverride &&
+      Object.prototype.hasOwnProperty.call(options.verifiedInstalledOverride, code);
+
+    if (hasVerifiedOverride || (packMeta && typeof packMeta === 'object')) {
+      const isInstalled = hasVerifiedOverride
+        ? Boolean(options!.verifiedInstalledOverride![code])
+        : Boolean(packMeta?.installed);
       dictionaryDb.setPackInstalled(code, isInstalled);
       nextInstalledPacks[code] = {
         ...nextInstalledPacks[code],
-        ...packMeta,
+        ...(packMeta || {}),
         code,
         installed: isInstalled,
       };
@@ -201,19 +380,29 @@ export function validateAndApplyBundledStateJson(jsonText: string): {
   };
 }
 
-export async function createWebBackupEnvelope(): Promise<{
+export async function createWebBackupEnvelope(options?: {
+  selectedLanguages?: LanguageCode[];
+  backupScope?: 'full' | 'selective';
+}): Promise<{
   envelope: WebBackupEnvelope;
   serialized: string;
 }> {
-  const bundledState = buildBundledStatePayload();
+  const selected = options?.selectedLanguages;
+  const bundledState = buildBundledStatePayload(selected);
   const stateJson = JSON.stringify(bundledState);
   const bundledStateSha256 = await sha256HexUtf8(stateJson);
   const bundledStateBytes = new TextEncoder().encode(stateJson).byteLength;
+  const scope: 'full' | 'selective' =
+    options?.backupScope || (selected && selected.length < ALL_BACKUP_LANGUAGES.length ? 'selective' : 'full');
 
   const envelope: WebBackupEnvelope = {
     format: LEXICA_BACKUP_FORMAT,
-    formatVersion: 1,
+    formatVersion: LEXICA_BACKUP_FORMAT_VERSION,
+    appVersion: LEXICA_APP_VERSION,
     createdAtIso: bundledState.createdAtIso,
+    backupScope: scope,
+    selectedLanguages: selected && selected.length > 0 ? [...selected] : [...ALL_BACKUP_LANGUAGES],
+    languageInventory: Object.keys(bundledState.installedPacks) as LanguageCode[],
     includesEnglishSqlite: false,
     bundledStateSha256,
     bundledStateBytes,
@@ -228,7 +417,7 @@ export async function createWebBackupEnvelope(): Promise<{
 
 export async function parseAndVerifyWebBackupEnvelope(
   rawText: string,
-  options?: { replaceExisting?: boolean }
+  options?: { replaceExisting?: boolean; restoreLanguages?: LanguageCode[] }
 ): Promise<BackupRestoreSummary> {
   let parsed: Partial<WebBackupEnvelope>;
   try {
@@ -243,7 +432,7 @@ export async function parseAndVerifyWebBackupEnvelope(
   if (
     !parsed ||
     parsed.format !== LEXICA_BACKUP_FORMAT ||
-    parsed.formatVersion !== 1 ||
+    (parsed.formatVersion !== 1 && parsed.formatVersion !== 2) ||
     !parsed.bundledState ||
     typeof parsed.bundledStateSha256 !== 'string'
   ) {
@@ -272,6 +461,7 @@ export async function parseAndVerifyWebBackupEnvelope(
     const currentNormalized = JSON.stringify({
       ...JSON.parse(currentStateJson),
       createdAtIso: parsed.bundledState.createdAtIso,
+      stateVersion: parsed.bundledState.stateVersion,
     });
     if (currentNormalized === stateJson) {
       throw new EnglishPackInstallError(
@@ -281,11 +471,22 @@ export async function parseAndVerifyWebBackupEnvelope(
     }
   }
 
-  const applied = validateAndApplyBundledStateJson(stateJson);
+  const applied = validateAndApplyBundledStateJson(stateJson, {
+    restoreLanguages: options?.restoreLanguages,
+  });
+  const restoredLanguages = (Object.keys(parsed.bundledState.installedPacks || {}) as LanguageCode[]).filter(
+    (code) =>
+      !options?.restoreLanguages ||
+      options.restoreLanguages.length === 0 ||
+      options.restoreLanguages.includes(code)
+  );
   return {
     mode: 'web-file',
+    formatVersion: parsed.formatVersion,
     includesEnglishSqlite: false,
     restoredPackCount: applied.restoredPackCount,
+    restoredLanguages,
+    restoredSqlitePacksCount: 0,
     restoredSavedWordsCount: applied.restoredSavedWordsCount,
     restoredCollectionsCount: applied.restoredCollectionsCount,
     englishDatasetVersion: '',
@@ -293,23 +494,94 @@ export async function parseAndVerifyWebBackupEnvelope(
   };
 }
 
+export async function inspectOfflineBackup(options?: {
+  webFile?: File;
+}): Promise<BackupInspectSummary> {
+  if (englishPackService.isNativeAndroid()) {
+    const nativeRes = await englishPackService.inspectBackupNative();
+    return {
+      mode: 'android-saf',
+      formatVersion: Number(nativeRes.formatVersion || 1),
+      appVersion: nativeRes.appVersion || '1.1.0',
+      createdAtIso: nativeRes.createdAtIso || '',
+      backupScope: nativeRes.backupScope || 'full',
+      languageInventory: (nativeRes.languageInventory || []) as LanguageCode[],
+      packs: Array.isArray(nativeRes.packs) ? nativeRes.packs : [],
+      packsCount: Number(nativeRes.packsCount || 0),
+      totalUncompressedBytes: Number(nativeRes.totalUncompressedBytes || 0),
+      includesEnglishSqlite: Boolean(nativeRes.includesEnglishSqlite),
+      uri: nativeRes.uri,
+    };
+  }
+
+  if (!options?.webFile) {
+    throw new EnglishPackInstallError(
+      'BACKUP_INVALID_PAYLOAD',
+      'Please select a .lexicabackup.json file to inspect.'
+    );
+  }
+  const text = await options.webFile.text();
+  const parsed = JSON.parse(text) as Partial<WebBackupEnvelope>;
+  if (!parsed || parsed.format !== LEXICA_BACKUP_FORMAT || (parsed.formatVersion !== 1 && parsed.formatVersion !== 2)) {
+    throw new EnglishPackInstallError(
+      'BACKUP_CORRUPTED',
+      'BACKUP_CORRUPTED: Unsupported or invalid Lexica backup file.'
+    );
+  }
+  const langInv = (parsed.languageInventory ||
+    Object.keys(parsed.bundledState?.installedPacks || {})) as LanguageCode[];
+  return {
+    mode: 'web-file',
+    formatVersion: parsed.formatVersion,
+    appVersion: parsed.appVersion || '1.1.0',
+    createdAtIso: parsed.createdAtIso || '',
+    backupScope: parsed.backupScope || (parsed.formatVersion === 1 ? 'legacy-v1' : 'full'),
+    languageInventory: langInv,
+    packs: [],
+    packsCount: 0,
+    totalUncompressedBytes: 0,
+    includesEnglishSqlite: Boolean(parsed.includesEnglishSqlite),
+  };
+}
+
 export async function exportOfflineBackup(options?: {
   includeEnglishPack?: boolean;
+  includeExtended?: boolean;
+  selectedLanguages?: LanguageCode[];
+  backupScope?: 'full' | 'selective';
 }): Promise<BackupExportSummary> {
   const includeEnglishPack = options?.includeEnglishPack !== false;
+  const includeExtended = options?.includeExtended !== false;
+  const selectedLanguages = options?.selectedLanguages;
+  const scope: 'full' | 'selective' =
+    options?.backupScope ||
+    (selectedLanguages && selectedLanguages.length > 0 && selectedLanguages.length < ALL_BACKUP_LANGUAGES.length
+      ? 'selective'
+      : 'full');
   const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const suggestedFileName = `lexica-dictionary-backup-${dateTag}.lexicabackup`;
+  const scopeSlug = scope === 'selective' ? 'selective' : 'universal';
+  const suggestedFileName = `lexica-${scopeSlug}-backup-${dateTag}.lexicabackup`;
 
   if (englishPackService.isNativeAndroid()) {
-    const statePayload = buildBundledStatePayload();
+    const statePayload = buildBundledStatePayload(selectedLanguages);
     const stateJson = JSON.stringify(statePayload);
     const nativeRes = await englishPackService.exportBackupNative({
       bundledStateJson: stateJson,
       includeEnglishPack,
+      includeExtended,
+      selectedLanguages: scope === 'selective' ? selectedLanguages : undefined,
+      backupScope: scope,
+      appVersion: LEXICA_APP_VERSION,
       suggestedFileName,
     });
     return {
       mode: 'android-saf',
+      formatVersion: Number(nativeRes.formatVersion || LEXICA_BACKUP_FORMAT_VERSION),
+      backupScope: (nativeRes.backupScope === 'selective' ? 'selective' : scope),
+      packsCount: Number(nativeRes.packsCount || (nativeRes.includesEnglishSqlite ? 1 : 0)),
+      totalUncompressedBytes: Number(nativeRes.totalUncompressedBytes || nativeRes.englishDbBytes || 0),
+      languageInventory: ((nativeRes.languageInventory || (nativeRes.includesEnglishSqlite ? ['en'] : [])) as LanguageCode[]),
+      packs: Array.isArray(nativeRes.packs) ? nativeRes.packs : [],
       includesEnglishSqlite: Boolean(nativeRes.includesEnglishSqlite),
       englishDbBytes: Number(nativeRes.englishDbBytes || 0),
       englishDbSha256: nativeRes.englishDbSha256 || '',
@@ -318,8 +590,11 @@ export async function exportOfflineBackup(options?: {
     };
   }
 
-  const { envelope, serialized } = await createWebBackupEnvelope();
-  const webFileName = `lexica-dictionary-backup-${dateTag}.lexicabackup.json`;
+  const { envelope, serialized } = await createWebBackupEnvelope({
+    selectedLanguages,
+    backupScope: scope,
+  });
+  const webFileName = `lexica-${scopeSlug}-backup-${dateTag}.lexicabackup.json`;
   if (typeof document !== 'undefined' && typeof Blob !== 'undefined') {
     const blob = new Blob([serialized], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -334,6 +609,12 @@ export async function exportOfflineBackup(options?: {
 
   return {
     mode: 'web-file',
+    formatVersion: LEXICA_BACKUP_FORMAT_VERSION,
+    backupScope: scope,
+    packsCount: 0,
+    totalUncompressedBytes: 0,
+    languageInventory: envelope.languageInventory || [],
+    packs: [],
     includesEnglishSqlite: false,
     englishDbBytes: 0,
     englishDbSha256: '',
@@ -344,20 +625,39 @@ export async function exportOfflineBackup(options?: {
 
 export async function importOfflineBackup(options?: {
   replaceExisting?: boolean;
+  restoreLanguages?: LanguageCode[];
   webFile?: File;
 }): Promise<BackupRestoreSummary> {
   const replaceExisting = Boolean(options?.replaceExisting);
+  const restoreLanguages = options?.restoreLanguages;
 
   if (englishPackService.isNativeAndroid()) {
-    const nativeRes = await englishPackService.importBackupNative({ replaceExisting });
-    const applied = validateAndApplyBundledStateJson(nativeRes.bundledStateJson);
+    const nativeRes = await englishPackService.importBackupNative({
+      replaceExisting,
+      restoreLanguages: restoreLanguages && restoreLanguages.length > 0 ? restoreLanguages : undefined,
+    });
+    // Refresh ALL 7 SQLite pack services so installed flags strictly reflect verified DBs on disk
+    const verifiedInstalledOverride = await refreshAllLanguagePackStatuses();
+    const applied = validateAndApplyBundledStateJson(nativeRes.bundledStateJson, {
+      verifiedInstalledOverride,
+      restoreLanguages,
+    });
+    const restoredLangs = (nativeRes.restoredLanguages ||
+      (nativeRes.includesEnglishSqlite ? ['en'] : [])) as LanguageCode[];
     return {
       mode: 'android-saf',
+      formatVersion: Number(nativeRes.formatVersion || 1),
       includesEnglishSqlite: Boolean(nativeRes.includesEnglishSqlite),
       restoredPackCount: applied.restoredPackCount,
+      restoredLanguages: restoredLangs,
+      restoredSqlitePacksCount: Number(
+        nativeRes.restoredPacksCount ?? (nativeRes.includesEnglishSqlite ? 1 : 0)
+      ),
       restoredSavedWordsCount: applied.restoredSavedWordsCount,
       restoredCollectionsCount: applied.restoredCollectionsCount,
-      englishDatasetVersion: nativeRes.datasetVersion || (nativeRes.includesEnglishSqlite ? ENGLISH_PACK_MANIFEST.packVersion : ''),
+      englishDatasetVersion:
+        nativeRes.datasetVersion ||
+        (nativeRes.includesEnglishSqlite ? ENGLISH_PACK_MANIFEST.packVersion : ''),
       englishEntriesCount: Number(nativeRes.acceptedEntries || 0),
     };
   }
@@ -369,5 +669,5 @@ export async function importOfflineBackup(options?: {
     );
   }
   const text = await options.webFile.text();
-  return parseAndVerifyWebBackupEnvelope(text, { replaceExisting });
+  return parseAndVerifyWebBackupEnvelope(text, { replaceExisting, restoreLanguages });
 }

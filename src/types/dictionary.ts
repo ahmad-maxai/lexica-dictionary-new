@@ -180,6 +180,21 @@ export interface WordEntry {
   etymology?: string | null;
   rootWord?: string | null; // e.g., Arabic tri-consonantal root
   tonePattern?: string | null; // Yoruba, Hausa, Chinese tones
+  pinyin?: string | null;
+  pinyinNum?: string | null;
+  bopomofo?: string | null;
+  entryKind?: 'character' | 'word' | 'expression';
+  measureWords?: string[];
+  characterInfo?: Array<{
+    char: string;
+    radical: string;
+    decomposition: string;
+    etymologyType?: string;
+    etymologyHint?: string;
+    pinyin?: string;
+    definition?: string;
+  }>;
+  wordSegments?: string[];
   definition: string;
   definitionHa?: string | null;
   definitionYo?: string | null;
@@ -261,7 +276,7 @@ export interface StandardSearchResponse {
   hasMore?: boolean;
   offset?: number;
   limit?: number;
-  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'sqlite-fr' | 'sqlite-ff' | 'starter-corpus' | 'web-preview-fallback';
+  engineSource?: 'sqlite-en' | 'sqlite-ha' | 'sqlite-yo' | 'sqlite-ar' | 'sqlite-fr' | 'sqlite-ff' | 'sqlite-zh' | 'starter-corpus' | 'web-preview-fallback';
 }
 
 export interface MultilingualSenseMatch {

@@ -14,6 +14,8 @@ import { frenchPackService } from './services/frenchPackService';
 import { frenchSqliteRepo } from './services/frenchSqliteRepository';
 import { fulfuldePackService } from './services/fulfuldePackService';
 import { fulfuldeSqliteRepo } from './services/fulfuldeSqliteRepository';
+import { chinesePackService } from './services/chinesePackService';
+import { chineseSqliteRepo } from './services/chineseSqliteRepository';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Navigation, NavigationTab } from './components/Navigation';
 import { HomeScreen } from './components/HomeScreen';
@@ -38,6 +40,7 @@ export default function App() {
   const [arabicPackVersionTick, setArabicPackVersionTick] = useState(0);
   const [frenchPackVersionTick, setFrenchPackVersionTick] = useState(0);
   const [fulfuldePackVersionTick, setFulfuldePackVersionTick] = useState(0);
+  const [chinesePackVersionTick, setChinesePackVersionTick] = useState(0);
 
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus(() => {
@@ -58,12 +61,16 @@ export default function App() {
     const unsubFf = fulfuldePackService.subscribeStatus(() => {
       setFulfuldePackVersionTick((t) => t + 1);
     });
+    const unsubZh = chinesePackService.subscribeStatus(() => {
+      setChinesePackVersionTick((t) => t + 1);
+    });
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
     void arabicPackService.refreshStatus();
     void frenchPackService.refreshStatus();
     void fulfuldePackService.refreshStatus();
+    void chinesePackService.refreshStatus();
     return () => {
       unsubEn();
       unsubHa();
@@ -71,6 +78,7 @@ export default function App() {
       unsubAr();
       unsubFr();
       unsubFf();
+      unsubZh();
     };
   }, []);
 
@@ -82,6 +90,7 @@ export default function App() {
     const arIds = preferences.savedWordIds.filter((id) => /^ar-sqlite-\d+$/.test(id));
     const frIds = preferences.savedWordIds.filter((id) => /^fr-sqlite-\d+$/.test(id));
     const ffIds = preferences.savedWordIds.filter((id) => /^ff-sqlite-\d+$/.test(id));
+    const zhIds = preferences.savedWordIds.filter((id) => /^zh-sqlite-\d+$/.test(id));
     const promises: Promise<WordEntry[]>[] = [];
 
     if (enIds.length > 0 && englishSqliteRepo.isPackActive()) {
@@ -102,6 +111,9 @@ export default function App() {
     if (ffIds.length > 0 && fulfuldeSqliteRepo.isPackActive()) {
       promises.push(fulfuldeSqliteRepo.getEntriesByIds(ffIds).catch(() => []));
     }
+    if (zhIds.length > 0 && chineseSqliteRepo.isPackActive()) {
+      promises.push(chineseSqliteRepo.getEntriesByIds(zhIds).catch(() => []));
+    }
 
     if (promises.length === 0) {
       setSavedSqliteEntries([]);
@@ -120,7 +132,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [preferences.savedWordIds, englishPackVersionTick, hausaPackVersionTick, yorubaPackVersionTick, arabicPackVersionTick, frenchPackVersionTick, fulfuldePackVersionTick]);
+  }, [preferences.savedWordIds, englishPackVersionTick, hausaPackVersionTick, yorubaPackVersionTick, arabicPackVersionTick, frenchPackVersionTick, fulfuldePackVersionTick, chinesePackVersionTick]);
 
   // Synchronize dark mode class, theme color, document language & RTL/LTR direction
   useEffect(() => {
@@ -387,6 +399,12 @@ export default function App() {
             }
             if (/^ff-sqlite-\d+$/.test(id)) {
               void fulfuldeSqliteRepo.getEntryById(id).then((found) => {
+                if (found) setSelectedWord(found);
+              });
+              return;
+            }
+            if (/^zh-sqlite-\d+$/.test(id)) {
+              void chineseSqliteRepo.getEntryById(id).then((found) => {
                 if (found) setSelectedWord(found);
               });
               return;

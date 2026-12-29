@@ -154,6 +154,65 @@ export class TextNormalization {
   }
 
   /**
+   * Normalizes Chinese (Hanzi & Pinyin) queries:
+   * - exactLower: NFC lowercased trimmed query
+   * - toneless: strips tone marks (ā->a, ǖ->v) & tone digits (1-5) while preserving spaces
+   * - compact: strips tones, digits, apostrophes, hyphens, and spaces (e.g. "xué xí" -> "xuexi")
+   * - asciiU: maps ü/u:/v -> u (so "lv" and "lu" / "nü" and "nu" both resolve)
+   * - hasHanzi: true if the query contains CJK Unified Ideographs
+   * - hasTones: true if tone diacritics or numeric tones (1-5) were entered
+   */
+  public static normalizeChinese(text: string): {
+    exactLower: string;
+    toneless: string;
+    compact: string;
+    asciiU: string;
+    asciiUCompact: string;
+    hasHanzi: boolean;
+    hasTones: boolean;
+  } {
+    if (!text) {
+      return {
+        exactLower: '',
+        toneless: '',
+        compact: '',
+        asciiU: '',
+        asciiUCompact: '',
+        hasHanzi: false,
+        hasTones: false,
+      };
+    }
+    const exactLower = text.normalize('NFC').toLowerCase().trim();
+    const hasHanzi = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(exactLower);
+    const decomposed = exactLower.normalize('NFD');
+    const hasTones = /[\u0300\u0301\u0304\u030C]/.test(decomposed) || /[a-zü][1-5]\b/i.test(exactLower);
+
+    const tonelessRaw = exactLower
+      .replace(/u:/g, 'v')
+      .replace(/ü/g, 'v')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[1-5]/g, '')
+      .replace(/[^a-z0-9\s']/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const asciiU = exactLower
+      .replace(/u:/g, 'u')
+      .replace(/ü/g, 'u')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[1-5]/g, '')
+      .replace(/[^a-z0-9\s']/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const compact = tonelessRaw.replace(/['\-\s]/g, '');
+    const asciiUCompact = asciiU.replace(/['\-\s]/g, '');
+    return { exactLower, toneless: tonelessRaw, compact, asciiU, asciiUCompact, hasHanzi, hasTones };
+  }
+
+  /**
    * Checks whether a candidate string contains query as a whole word (boundary-safe).
    */
   public static containsWholeWord(text: string | null | undefined, query: string): boolean {

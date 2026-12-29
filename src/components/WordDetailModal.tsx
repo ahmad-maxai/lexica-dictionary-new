@@ -339,7 +339,124 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                         : 'English Gloss'}
                 </span>
               )}
+              {word.sourceLang === 'zh' && word.entryKind && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88] capitalize">
+                  {word.entryKind}
+                </span>
+              )}
             </div>
+
+            {/* Chinese Pronunciation, Measure Words & Radical Decomposition */}
+            {word.sourceLang === 'zh' && (word.pinyin || word.bopomofo || (word.measureWords && word.measureWords.length > 0)) && (
+              <div className="mt-3 p-3 rounded-xl bg-[#F5F2EC] dark:bg-[#13221B] border border-slate-200/70 dark:border-slate-800 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {word.pinyin && (
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">Pinyin: </span>
+                      <span className="font-semibold text-[#204031] dark:text-[#7E9E88]">{word.pinyin}</span>
+                    </span>
+                  )}
+                  {word.pinyinNum && (
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      [{word.pinyinNum}]
+                    </span>
+                  )}
+                  {word.bopomofo && (
+                    <span>
+                      <span className="text-slate-500 dark:text-slate-400">Zhuyin: </span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{word.bopomofo}</span>
+                    </span>
+                  )}
+                </div>
+                {word.measureWords && word.measureWords.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] font-semibold text-[#C47248] dark:text-[#E28D70]">CL:</span>
+                    {word.measureWords.map((mw, idx) => (
+                      <button
+                        key={`${mw}-${idx}`}
+                        type="button"
+                        onClick={() => onSearchRelated && onSearchRelated(mw.split('[')[0].trim(), 'zh')}
+                        className="text-[11px] px-2 py-0.5 rounded bg-white dark:bg-[#172B22] border border-slate-200/80 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-[#204031] cursor-pointer"
+                      >
+                        {mw}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {word.sourceLang === 'zh' && word.characterInfo && word.characterInfo.length > 0 && (
+              <div className="mt-3 p-3 rounded-xl bg-[#EEF4F0]/70 dark:bg-[#172B22] border border-[#204031]/15 dark:border-[#7E9E88]/25 text-xs space-y-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#204031] dark:text-[#7E9E88]">
+                  Character Structure (Make Me a Hanzi)
+                </div>
+                <div className="space-y-1.5">
+                  {word.characterInfo.map((ch, idx) => (
+                    <div
+                      key={`${ch.char}-${idx}`}
+                      className="rounded-lg bg-white/80 dark:bg-[#13221B] border border-slate-200/60 dark:border-slate-800 px-2.5 py-2 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-700 dark:text-slate-300">
+                        <span className="text-base font-bold text-[#14201A] dark:text-slate-100">
+                          {ch.char}
+                        </span>
+                        {ch.pinyin && (
+                          <span className="text-[11px] font-medium text-[#204031] dark:text-[#7E9E88]">
+                            {ch.pinyin}
+                          </span>
+                        )}
+                        {ch.radical && (
+                          <span>
+                            Radical: <strong className="text-slate-900 dark:text-slate-100">{ch.radical}</strong>
+                          </span>
+                        )}
+                        {ch.decomposition && (
+                          <span>
+                            IDS: <strong className="font-mono text-slate-900 dark:text-slate-100">{ch.decomposition}</strong>
+                          </span>
+                        )}
+                        {ch.etymologyType && (
+                          <span className="capitalize">
+                            Origin: <strong className="text-slate-900 dark:text-slate-100">{ch.etymologyType}</strong>
+                          </span>
+                        )}
+                      </div>
+                      {ch.etymologyHint && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          {ch.etymologyHint}
+                        </p>
+                      )}
+                      {ch.definition && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {ch.definition}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {word.sourceLang === 'zh' && word.wordSegments && word.wordSegments.length > 1 && (
+              <div className="mt-3 p-3 rounded-xl bg-white dark:bg-[#162720] border border-slate-200/70 dark:border-slate-800 text-xs space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Word Segmentation
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {word.wordSegments.map((seg, idx) => (
+                    <button
+                      key={`${seg}-${idx}`}
+                      type="button"
+                      onClick={() => onSearchRelated && onSearchRelated(seg, 'zh')}
+                      className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#EEF4F0] dark:hover:bg-[#1F372C] text-slate-900 dark:text-slate-100 cursor-pointer"
+                    >
+                      <span className="font-bold">{seg}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Dialect Pronunciation Variants (from Wiktionary IPA metadata) */}
             {word.allIpas && word.allIpas.length > 1 && (
