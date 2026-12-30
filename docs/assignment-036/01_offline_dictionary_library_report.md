@@ -158,11 +158,13 @@ Implemented in `android/app/src/main/java/com/lexica/dictionary/EnglishPackInsta
 ## 12. Git Release, Companion Archive & Android APK Build
 
 - **Feature Branch**: `feature/assignment-036-offline-dictionary-library`
-- **Commit SHA**: *(pending push)*
-- **Companion Release Tag**: `offline-library-v1.0.0`
+- **Implementation Commit SHA**: `585c98da2755e6d1245a84c2ed67357968a5bc68`
+- **Companion Release Tag**: `offline-library-v1.0.0` (Release ID `503997386`, verified **HTTP/2 200**)
 - **Companion Asset**: `lexica-dictionary-library-v1.0.0.zip` (`222,988,251` bytes, SHA-256 `8a81e3b297e2d59e36524820f10616069a03bfdf98b0ad1396ec9931c1f09516`)
-- **APK Workflow Run**: *(pending CI trigger)*
-- **APK Artifact Size**: *(pending CI completion)*
+- **Companion Download URL**: `https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/offline-library-v1.0.0/lexica-dictionary-library-v1.0.0.zip`
+- **APK Workflow Run**: `52763358188` — **`completed` / `success`** (`https://github.com/ahmad-maxai/lexica-dictionary-new/actions/runs/52763358188`)
+- **APK Artifact**: `lexica-multilingual-dictionary-debug-apk` (`30,932,205` bytes / `29.50 MB` zipped artifact, containing the compact 7-pack offline dictionary library: `en:core`, `ha`, `yo`, `ff`)
+- **APK Artifact URL**: `https://api.github.com/repos/ahmad-maxai/lexica-dictionary-new/actions/artifacts/18244889692/zip`
 
 ---
 
