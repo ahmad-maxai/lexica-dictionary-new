@@ -50,10 +50,11 @@ class OfflineLibraryService {
     const languages: OfflineLibraryLanguage[] = (BUNDLED_MANIFEST.languages || []).map((lang) => {
       const enrichPack = (pack: OfflineLibraryPack | null): OfflineLibraryPack | null => {
         if (!pack) return null;
+        const isBundled = pack.bundledInApk !== false;
         return {
           ...pack,
-          localSource: pack.bundledInCompactApk ? 'bundled-apk' : 'download-required',
-          locallyAvailable: Boolean(pack.bundledInCompactApk),
+          localSource: isBundled ? 'bundled-apk' : 'unavailable',
+          locallyAvailable: isBundled,
           installed: false,
           installedBytes: 0,
         };
@@ -65,19 +66,31 @@ class OfflineLibraryService {
       };
     });
 
-    const bundledPacks = languages.reduce(
-      (sum, l) => sum + (l.core?.bundledInCompactApk ? 1 : 0) + (l.extended?.bundledInCompactApk ? 1 : 0),
-      0
-    );
+    let totalLibraryPacks = 0;
+    let bundledPacks = 0;
+    let bundledCompressedBytes = 0;
+    for (const l of languages) {
+      for (const p of [l.core, l.extended]) {
+        if (!p) continue;
+        totalLibraryPacks += 1;
+        if (p.locallyAvailable) {
+          bundledPacks += 1;
+          bundledCompressedBytes += Number(p.compressedSizeBytes || 0);
+        }
+      }
+    }
 
     return {
       manifestLoaded: true,
-      libraryVersion: BUNDLED_MANIFEST.libraryVersion || '1.0.0',
+      libraryVersion: BUNDLED_MANIFEST.libraryVersion || '1.1.0',
       hasCompanionLibrary: false,
+      totalLibraryPacks,
       bundledPacksCount: bundledPacks,
+      bundledCompressedBytes,
+      isFullBundle: totalLibraryPacks > 0 && bundledPacks === totalLibraryPacks,
       companionPacksCount: 0,
       totalInstalledBytes: 0,
-      totalLocalCompressedBytes: BUNDLED_MANIFEST.totals?.compactApkCompressedBytes || 0,
+      totalLocalCompressedBytes: bundledCompressedBytes,
       availableStorageBytes: 0,
       languages,
       distributionStrategy: BUNDLED_MANIFEST.distributionStrategy,

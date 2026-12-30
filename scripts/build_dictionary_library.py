@@ -34,10 +34,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-LIBRARY_VERSION = "1.0.0"
-MANIFEST_VERSION = 1
-APP_MIN_VERSION = "1.2.0"
+LIBRARY_VERSION = "1.1.0"
+MANIFEST_VERSION = 2
+APP_MIN_VERSION = "1.3.0"
 CHUNK_SIZE = 65536
+APK_SAFE_SUFFIX = ".bin"
 
 # Authoritative registry of genuinely published Lexica dictionary packs.
 # NOTE: English Extended (0.4.0-extended) has downloadUrl=null and is NOT published,
@@ -403,7 +404,7 @@ def main() -> int:
     parser.add_argument("--copy-mode", choices=["hardlink", "copy", "none"], default="copy",
                         help="How to populate dictionary-library/<lang>/*.db.gz")
     parser.add_argument("--stage-android", choices=["none", "compact", "full"], default="none",
-                        help="Stage compressed assets into android/app/src/main/assets/dictionary-library/")
+                        help="Stage compressed assets into android/app/src/main/assets/dictionary-library/ (use 'full' for all 13 packs)")
     parser.add_argument("--stage-only", action="store_true",
                         help="Stage Android assets strictly from existing manifest.json with SHA-256 verification (does not overwrite manifest.json)")
     parser.add_argument("--companion-zip", default="", help="Optional path to write Companion Offline Archive (.zip, ZIP_STORED)")
@@ -448,12 +449,14 @@ def main() -> int:
                     raise RuntimeError(
                         f"SHA-256 mismatch for {pack['filename']}: expected {pack['compressedSha256']}, got {actual_sha}"
                     )
-                dst_dir = android_lib / lang["dirName"]
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_gz, dst_dir / pack["filename"])
+                # Append .bin suffix so Android AAPT2 NEVER strips .gz or decompresses the gzip stream
+                apk_asset_rel = pack.get("apkAssetPath") or f"{pack['assetPath']}{APK_SAFE_SUFFIX}"
+                dst_file = repo_root / "android" / "app" / "src" / "main" / "assets" / apk_asset_rel
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_gz, dst_file)
                 staged_count += 1
                 staged_bytes += src_gz.stat().st_size
-                print(f"STAGED-OK: {pack['assetPath']} ({src_gz.stat().st_size:,} bytes)")
+                print(f"STAGED-OK: {apk_asset_rel} ({src_gz.stat().st_size:,} bytes, SHA-256 verified)")
         print(f"Staged Android assets ({args.stage_android}, stage-only): {staged_count} packs, {staged_bytes:,} bytes -> {android_lib}")
         return 0
 
@@ -523,6 +526,9 @@ def main() -> int:
                     cached = cached_by_asset[asset_rel]
                     if sha256_file(target_for_check) == cached["compressedSha256"]:
                         print(f"CACHED-VERIFIED: {asset_rel}")
+                        cached = dict(cached)
+                        cached["apkAssetPath"] = f"{asset_rel}{APK_SAFE_SUFFIX}"
+                        cached["bundledInApk"] = True
                         lang_entry[layer] = cached
                         total_compressed += int(cached["compressedSizeBytes"])
                         total_uncompressed += int(cached["uncompressedSizeBytes"])
@@ -547,6 +553,7 @@ def main() -> int:
                     "filename": pack_def["filename"],
                     "installedFilename": pack_def["installedFilename"],
                     "assetPath": asset_rel,
+                    "apkAssetPath": f"{asset_rel}{APK_SAFE_SUFFIX}",
                     "releaseTag": pack_def["releaseTag"],
                     "downloadUrl": pack_def["downloadUrl"],
                     "compressedSizeBytes": metrics["compressedSizeBytes"],
@@ -560,6 +567,7 @@ def main() -> int:
                     "totalSenses": metrics["totalSenses"],
                     "totalWordForms": metrics["totalWordForms"],
                     "conflictCount": metrics["conflictCount"],
+                    "bundledInApk": True,
                     "bundledInCompactApk": bool(lang_def["compactApkIncluded"]),
                     "availableInCompanionArchive": True,
                     "requiredFreeBytes": int(metrics["uncompressedSizeBytes"] * 1.15) + 8 * 1024 * 1024,
@@ -587,18 +595,21 @@ def main() -> int:
         "appMinVersion": APP_MIN_VERSION,
         "generatedAtIso": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "compressionFormat": "gzip",
+        "apkAssetSuffix": APK_SAFE_SUFFIX,
         "distributionStrategy": {
-            "recommended": "hybrid",
+            "recommended": "full-apk",
+            "fullApkBundled": True,
+            "bundledLanguages": [l["code"] for l in languages_out],
             "compactApkLanguages": [l["code"] for l in languages_out if l["compactApkIncluded"]],
-            "companionArchiveFilename": f"lexica-dictionary-library-v{LIBRARY_VERSION}.zip",
-            "companionArchiveReleaseTag": args.companion_release_tag,
-            "companionArchiveUrl": f"https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/{args.companion_release_tag}/lexica-dictionary-library-v{LIBRARY_VERSION}.zip",
+            "requiresCompanionArchive": False,
         },
         "totals": {
             "languagesCount": len(languages_out),
             "totalAvailablePacks": total_packs,
             "totalCompressedBytes": total_compressed,
             "totalUncompressedBytes": total_uncompressed,
+            "bundledApkPacks": total_packs,
+            "bundledApkCompressedBytes": total_compressed,
             "compactApkPacks": compact_packs,
             "compactApkCompressedBytes": compact_compressed,
             "compactApkUncompressedBytes": compact_uncompressed,
@@ -619,7 +630,7 @@ def main() -> int:
     manifest_path.write_text(manifest_text, encoding="utf-8")
     print(f"\nWrote manifest: {manifest_path} ({total_packs} packs, gz={total_compressed:,}B, raw={total_uncompressed:,}B)")
 
-    # Optionally stage Android APK assets
+    # Optionally stage Android APK assets using .bin suffix to bypass AAPT2 .gz stripping
     if args.stage_android != "none":
         android_lib = repo_root / "android" / "app" / "src" / "main" / "assets" / "dictionary-library"
         if android_lib.exists():
@@ -638,9 +649,10 @@ def main() -> int:
                 src_file = out_dir / lang["dirName"] / pack["filename"]
                 if not src_file.is_file():
                     raise RuntimeError(f"Cannot stage missing pack: {src_file}")
-                dst_dir = android_lib / lang["dirName"]
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, dst_dir / pack["filename"])
+                apk_asset_rel = pack.get("apkAssetPath") or f"{pack['assetPath']}{APK_SAFE_SUFFIX}"
+                dst_file = repo_root / "android" / "app" / "src" / "main" / "assets" / apk_asset_rel
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
                 staged_count += 1
                 staged_bytes += src_file.stat().st_size
         print(f"Staged Android assets ({args.stage_android}): {staged_count} packs, {staged_bytes:,} bytes -> {android_lib}")

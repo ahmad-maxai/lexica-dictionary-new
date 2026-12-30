@@ -7,7 +7,6 @@ import {
   PackageOpen,
   AlertCircle,
   X,
-  Upload,
 } from 'lucide-react';
 import { LanguageCode } from '../types/dictionary';
 import {
@@ -42,7 +41,6 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
   );
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [isBusy, setIsBusy] = useState(false);
-  const [isImportingArchive, setIsImportingArchive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -94,15 +92,17 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
     return total;
   }, [libraryStatus.languages, selectedPacks]);
 
-  const hasUnavailableLocalPacks = useMemo(
-    () =>
-      libraryStatus.languages.some(
-        (l) =>
-          (l.core && !l.core.locallyAvailable) ||
-          (l.extended && !l.extended.locallyAvailable)
-      ),
-    [libraryStatus.languages]
-  );
+  const bundledCompressedBytes = useMemo(() => {
+    if (typeof libraryStatus.bundledCompressedBytes === 'number' && libraryStatus.bundledCompressedBytes > 0) {
+      return libraryStatus.bundledCompressedBytes;
+    }
+    return libraryStatus.languages.reduce((sum, l) => {
+      let s = sum;
+      if (l.core?.localSource === 'bundled-apk') s += l.core.compressedSizeBytes;
+      if (l.extended?.localSource === 'bundled-apk') s += l.extended.compressedSizeBytes;
+      return s;
+    }, 0);
+  }, [libraryStatus]);
 
   const handleSelectAllAvailable = () => {
     const next: Record<string, boolean> = {};
@@ -119,25 +119,6 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
 
   const handleClearSelection = () => {
     setSelected({});
-  };
-
-  const handleImportCompanion = async () => {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    setIsImportingArchive(true);
-    try {
-      const res = await offlineLibraryService.importCompanionArchive();
-      setStatusMsg(
-        `Companion archive v${res.libraryVersion} verified and imported (${res.importedPacksCount} compressed pack(s) ready offline).`
-      );
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code !== 'LIBRARY_IMPORT_CANCELLED') {
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to import companion dictionary archive.');
-      }
-    } finally {
-      setIsImportingArchive(false);
-    }
   };
 
   const handleInstallSelected = async () => {
@@ -227,10 +208,8 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
             </span>
             <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
               <Database className="w-3.5 h-3.5" />
-              {libraryStatus.bundledPacksCount} in APK
-              {libraryStatus.companionPacksCount > 0
-                ? ` · ${libraryStatus.companionPacksCount} companion`
-                : ''}
+              {libraryStatus.bundledPacksCount} bundled in APK
+              {bundledCompressedBytes > 0 ? ` · ${formatMb(bundledCompressedBytes)}` : ''}
             </span>
             {freeBytes > 0 && (
               <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
@@ -261,25 +240,6 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
 
         {/* Language Rows */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
-          {hasUnavailableLocalPacks && (
-            <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
-              <span>
-                Arabic, French, and Chinese packs live in the optional Companion Offline Archive (~212 MB) to keep the APK compact.
-              </span>
-              {isNativeAndroid && (
-                <button
-                  type="button"
-                  disabled={isBusy || isImportingArchive}
-                  onClick={() => void handleImportCompanion()}
-                  className="px-3 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{isImportingArchive ? 'Importing...' : 'Import Companion Archive'}</span>
-                </button>
-              )}
-            </div>
-          )}
-
           {libraryStatus.languages.map((lang) => {
             const coreKey = `${lang.code}:core`;
             const extKey = `${lang.code}:extended`;
@@ -339,9 +299,7 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
                             ? 'Installed'
                             : corePack.localSource === 'bundled-apk'
                               ? 'In APK · Ready offline'
-                              : corePack.localSource === 'companion-imported'
-                                ? 'Companion · Ready offline'
-                                : 'Requires Companion Archive'}
+                              : 'Unavailable'}
                         </div>
                       </div>
                     </label>
@@ -381,9 +339,7 @@ export const FirstLaunchLibraryModal: React.FC<FirstLaunchLibraryModalProps> = (
                             ? 'Installed'
                             : extPack.localSource === 'bundled-apk'
                               ? 'In APK · Ready offline'
-                              : extPack.localSource === 'companion-imported'
-                                ? 'Companion · Ready offline'
-                                : 'Requires Companion Archive'}
+                              : 'Unavailable'}
                         </div>
                       </div>
                     </label>

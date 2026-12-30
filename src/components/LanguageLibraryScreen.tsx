@@ -213,9 +213,6 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     offlineLibraryService.getCachedStatus()
   );
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
-  const [isImportingCompanion, setIsImportingCompanion] = useState(false);
-  const [libraryActionMsg, setLibraryActionMsg] = useState<string | null>(null);
-  const [libraryActionErr, setLibraryActionErr] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -476,27 +473,6 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     }
     return sum + s.loadedEntriesCount;
   }, 0);
-
-  const handleImportCompanionArchive = async () => {
-    setLibraryActionErr(null);
-    setLibraryActionMsg(null);
-    setIsImportingCompanion(true);
-    try {
-      const res = await offlineLibraryService.importCompanionArchive();
-      setLibraryActionMsg(
-        `Companion Offline Dictionary Archive v${res.libraryVersion} verified and imported (${res.importedPacksCount} compressed pack(s) ready offline).`
-      );
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code !== 'LIBRARY_IMPORT_CANCELLED') {
-        setLibraryActionErr(
-          err instanceof Error ? err.message : 'Unable to import companion dictionary archive.'
-        );
-      }
-    } finally {
-      setIsImportingCompanion(false);
-    }
-  };
 
   const handleInstallOrResumeEnglish = async () => {
     setEnglishActionError(null);
@@ -1362,9 +1338,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           : `${summary.restoredPackCount} pack state(s)`;
       const missingDetail =
         summary.missingLibraryPacks && summary.missingLibraryPacks.length > 0
-          ? ` · ${summary.missingLibraryPacks.length} library-ref pack(s) unavailable locally (${summary.missingLibraryPacks
+          ? ` · ${summary.missingLibraryPacks.length} referenced pack(s) not present in this APK (${summary.missingLibraryPacks
               .map((m) => `${m.lang.toUpperCase()} ${m.packLayer}`)
-              .join(', ')}) — import Companion Archive to restore them.`
+              .join(', ')}).`
           : '';
       setBackupStatusMsg(
         `Restored backup v${summary.formatVersion}: ${sqliteDetail}, ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline.${missingDetail}`
@@ -1509,10 +1485,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
               <span>Offline Dictionary Library v{offlineLibraryStatus.libraryVersion}</span>
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              {offlineLibraryStatus.bundledPacksCount} compressed pack(s) in APK
-              {offlineLibraryStatus.companionPacksCount > 0
-                ? ` · ${offlineLibraryStatus.companionPacksCount} imported from Companion Archive`
-                : ' · Import Companion Archive (~212 MB) for Arabic, French & Chinese offline'}
+              {offlineLibraryStatus.bundledPacksCount} compressed pack(s) bundled in APK
+              {offlineLibraryStatus.bundledCompressedBytes
+                ? ` (${(offlineLibraryStatus.bundledCompressedBytes / (1024 * 1024)).toFixed(1)} MB)`
+                : ''}
+              {' · '}100% offline extraction, remove &amp; reinstall
               {offlineLibraryStatus.totalInstalledBytes > 0
                 ? ` · ${(offlineLibraryStatus.totalInstalledBytes / (1024 * 1024)).toFixed(1)} MB unpacked`
                 : ''}
@@ -1527,30 +1504,8 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
               <PackageOpen className="w-3.5 h-3.5" />
               <span>Choose Dictionaries</span>
             </button>
-            {isNativeAndroid && (
-              <button
-                type="button"
-                disabled={isImportingCompanion || isBackupBusy}
-                onClick={() => void handleImportCompanionArchive()}
-                className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#1F372C] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>{isImportingCompanion ? 'Importing...' : 'Import Companion Archive'}</span>
-              </button>
-            )}
           </div>
         </div>
-        {libraryActionMsg && (
-          <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-xs text-emerald-800 dark:text-emerald-200">
-            {libraryActionMsg}
-          </div>
-        )}
-        {libraryActionErr && (
-          <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-            <span>{libraryActionErr}</span>
-          </div>
-        )}
       </section>
 
       {/* Language Packs List */}

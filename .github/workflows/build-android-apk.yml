@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       library_profile:
-        description: 'Offline dictionary library profile bundled inside APK (compact or full)'
+        description: 'Offline dictionary library profile bundled inside APK (full or compact)'
         required: false
-        default: 'compact'
+        default: 'full'
         type: choice
         options:
-          - compact
           - full
+          - compact
 
 permissions:
   contents: read
@@ -47,15 +47,12 @@ jobs:
 
       - name: Stage Offline Dictionary Library Assets
         env:
-          LIBRARY_PROFILE: ${{ github.event.inputs.library_profile || 'compact' }}
+          LIBRARY_PROFILE: ${{ github.event.inputs.library_profile || 'full' }}
         run: |
-          if [ "$LIBRARY_PROFILE" = "full" ]; then
-            mkdir -p /tmp/lexica_ci_packs
-            curl -fSL "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-fr-core-v0.7.0/lexica_french_core.db.gz" -o /tmp/lexica_ci_packs/lexica_french_core.db.gz
-            curl -fSL "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-fr-extended-v0.7.0/lexica_french_extended.db.gz" -o /tmp/lexica_ci_packs/lexica_french_extended.db.gz
-            python3 scripts/build_dictionary_library.py --extra-dir /tmp/lexica_ci_packs --stage-android full --stage-only
-          else
+          if [ "$LIBRARY_PROFILE" = "compact" ]; then
             python3 scripts/build_dictionary_library.py --stage-android compact --stage-only
+          else
+            python3 scripts/build_dictionary_library.py --stage-android full --stage-only
           fi
 
       - name: Install Node Dependencies
@@ -77,6 +74,16 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Verify All 13 Compressed Dictionary Packs Inside Compiled APK
+        env:
+          LIBRARY_PROFILE: ${{ github.event.inputs.library_profile || 'full' }}
+        run: |
+          if [ "$LIBRARY_PROFILE" = "compact" ]; then
+            echo "Skipping full 13-pack APK assertion for compact profile."
+          else
+            python3 scripts/verify_apk_dictionary_bundle.py android/app/build/outputs/apk/debug/app-debug.apk
+          fi
+
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -84,3 +91,4 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+

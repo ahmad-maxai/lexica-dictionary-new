@@ -1,27 +1,38 @@
 {
   "format": "lexica-offline-dictionary-library",
-  "manifestVersion": 1,
-  "libraryVersion": "1.0.0",
-  "appMinVersion": "1.2.0",
-  "generatedAtIso": "2026-12-30T13:44:03Z",
+  "manifestVersion": 2,
+  "libraryVersion": "1.1.0",
+  "appMinVersion": "1.3.0",
+  "generatedAtIso": "2026-12-30T14:19:53Z",
   "compressionFormat": "gzip",
+  "apkAssetSuffix": ".bin",
   "distributionStrategy": {
-    "recommended": "hybrid",
+    "recommended": "full-apk",
+    "fullApkBundled": true,
+    "bundledLanguages": [
+      "en",
+      "ha",
+      "yo",
+      "ff",
+      "ar",
+      "fr",
+      "zh"
+    ],
     "compactApkLanguages": [
       "en",
       "ha",
       "yo",
       "ff"
     ],
-    "companionArchiveFilename": "lexica-dictionary-library-v1.0.0.zip",
-    "companionArchiveReleaseTag": "offline-library-v1.0.0",
-    "companionArchiveUrl": "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/offline-library-v1.0.0/lexica-dictionary-library-v1.0.0.zip"
+    "requiresCompanionArchive": false
   },
   "totals": {
     "languagesCount": 7,
     "totalAvailablePacks": 13,
     "totalCompressedBytes": 222964724,
     "totalUncompressedBytes": 995020800,
+    "bundledApkPacks": 13,
+    "bundledApkCompressedBytes": 222964724,
     "compactApkPacks": 7,
     "compactApkCompressedBytes": 13635295,
     "compactApkUncompressedBytes": 36413440
@@ -74,7 +85,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 29717299
+        "requiredFreeBytes": 29717299,
+        "apkAssetPath": "dictionary-library/english/lexica_english_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": null
     },
@@ -117,7 +130,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 12811673
+        "requiredFreeBytes": 12811673,
+        "apkAssetPath": "dictionary-library/hausa/lexica_hausa_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "ha-lexica-schema-v4-extended",
@@ -145,7 +160,9 @@
         "conflictCount": 352,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 13979852
+        "requiredFreeBytes": 13979852,
+        "apkAssetPath": "dictionary-library/hausa/lexica_hausa_extended.db.gz.bin",
+        "bundledInApk": true
       }
     },
     {
@@ -187,7 +204,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 10880409
+        "requiredFreeBytes": 10880409,
+        "apkAssetPath": "dictionary-library/yoruba/lexica_yoruba_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "yo-lexica-schema-v4-extended",
@@ -215,7 +234,9 @@
         "conflictCount": 75,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 10979328
+        "requiredFreeBytes": 10979328,
+        "apkAssetPath": "dictionary-library/yoruba/lexica_yoruba_extended.db.gz.bin",
+        "bundledInApk": true
       }
     },
     {
@@ -257,7 +278,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 11558707
+        "requiredFreeBytes": 11558707,
+        "apkAssetPath": "dictionary-library/fulfulde/lexica_fulfulde_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "ff-lexica-schema-v4-extended",
@@ -285,7 +308,9 @@
         "conflictCount": 349,
         "bundledInCompactApk": true,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 10668441
+        "requiredFreeBytes": 10668441,
+        "apkAssetPath": "dictionary-library/fulfulde/lexica_fulfulde_extended.db.gz.bin",
+        "bundledInApk": true
       }
     },
     {
@@ -327,7 +352,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 130863718
+        "requiredFreeBytes": 130863718,
+        "apkAssetPath": "dictionary-library/arabic/lexica_arabic_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "ar-lexica-schema-v4-extended",
@@ -355,7 +382,9 @@
         "conflictCount": 4221,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 60005171
+        "requiredFreeBytes": 60005171,
+        "apkAssetPath": "dictionary-library/arabic/lexica_arabic_extended.db.gz.bin",
+        "bundledInApk": true
       }
     },
     {
@@ -397,7 +426,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 197454643
+        "requiredFreeBytes": 197454643,
+        "apkAssetPath": "dictionary-library/french/lexica_french_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "fr-lexica-schema-v4-extended",
@@ -425,7 +456,9 @@
         "conflictCount": 25746,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 472796364
+        "requiredFreeBytes": 472796364,
+        "apkAssetPath": "dictionary-library/french/lexica_french_extended.db.gz.bin",
+        "bundledInApk": true
       }
     },
     {
@@ -467,7 +500,9 @@
         "conflictCount": 0,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 106591027
+        "requiredFreeBytes": 106591027,
+        "apkAssetPath": "dictionary-library/chinese/lexica_chinese_core.db.gz.bin",
+        "bundledInApk": true
       },
       "extended": {
         "packId": "zh-lexica-schema-v4-extended",
@@ -495,7 +530,9 @@
         "conflictCount": 5000,
         "bundledInCompactApk": false,
         "availableInCompanionArchive": true,
-        "requiredFreeBytes": 185019187
+        "requiredFreeBytes": 185019187,
+        "apkAssetPath": "dictionary-library/chinese/lexica_chinese_extended.db.gz.bin",
+        "bundledInApk": true
       }
     }
   ]

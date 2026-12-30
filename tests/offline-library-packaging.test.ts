@@ -71,17 +71,22 @@ function streamDecompressGzipSync(gzPath: string, outPath: string): { rawBytes: 
 }
 
 async function runTests(): Promise<void> {
-  console.log('=== Assignment 036: Offline Dictionary Library & Deduplicated Backup v3 Tests ===');
+  console.log('=== Assignment 037: Full Native APK Dictionary Bundle & Backup v3 Tests ===');
 
   // 1. Manifest structure & honesty checks
   assert.ok(fs.existsSync(MANIFEST_PATH), 'dictionary-library/manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.format, 'lexica-offline-dictionary-library');
-  assert.equal(manifest.manifestVersion, 1);
+  assert.equal(manifest.manifestVersion, 2);
+  assert.equal(manifest.libraryVersion, '1.1.0');
   assert.equal(manifest.compressionFormat, 'gzip');
+  assert.equal(manifest.apkAssetSuffix, '.bin');
+  assert.equal(manifest.distributionStrategy?.recommended, 'full-apk');
+  assert.equal(manifest.distributionStrategy?.fullApkBundled, true);
+  assert.equal(manifest.distributionStrategy?.requiresCompanionArchive, false);
   assert.equal(manifest.languages.length, 7, 'Must list all 7 languages');
   assert.equal(manifest.totals.totalAvailablePacks, 13, 'Must list exactly 13 genuine published packs');
-  assert.equal(manifest.totals.compactApkPacks, 7, 'Compact APK subset must contain 7 packs (en:core, ha, yo, ff)');
+  assert.equal(manifest.totals.bundledApkPacks, 13, 'Full APK bundle must include all 13 verified packs');
 
   const enLang = manifest.languages.find((l: { code: string }) => l.code === 'en');
   assert.ok(enLang && enLang.core, 'English Core must be present');
@@ -90,29 +95,69 @@ async function runTests(): Promise<void> {
     manifest.unavailablePacks.some((u: { language: string; layer: string }) => u.language === 'en' && u.layer === 'extended'),
     'English Extended must appear in unavailablePacks'
   );
-  console.log('  [PASS] Manifest structure & honest English Extended unavailability verified');
+  console.log('  [PASS] Manifest v2/v1.1.0 structure, full-apk strategy & honest English Extended unavailability verified');
 
-  // 2. Android Gradle noCompress 'gz' & staged compact assets
+  // 2. Android Gradle androidResources noCompress ['bin', 'gz'] outside defaultConfig & all 13 staged .db.gz.bin assets
   const gradleText = fs.readFileSync(path.join(REPO_ROOT, 'android', 'app', 'build.gradle'), 'utf8');
-  assert.ok(gradleText.includes("noCompress 'gz'"), "android/app/build.gradle must declare noCompress 'gz'");
-  if (fs.existsSync(ANDROID_ASSETS_DIR)) {
-    const stagedManifest = path.join(ANDROID_ASSETS_DIR, 'manifest.json');
-    assert.ok(fs.existsSync(stagedManifest), 'Staged Android assets must include manifest.json');
-    let stagedGzCount = 0;
-    for (const lang of manifest.languages) {
-      if (!lang.compactApkIncluded) continue;
-      for (const layer of ['core', 'extended'] as const) {
-        const p = lang[layer];
-        if (!p) continue;
-        const stagedPath = path.join(ANDROID_ASSETS_DIR, lang.dirName, p.filename);
-        assert.ok(fs.existsSync(stagedPath), `Staged compact pack missing: ${stagedPath}`);
-        assert.equal(sha256File(stagedPath), p.compressedSha256, `Staged SHA mismatch for ${p.filename}`);
-        stagedGzCount += 1;
-      }
+  assert.ok(gradleText.includes('androidResources {'), 'android/app/build.gradle must declare androidResources block');
+  assert.ok(
+    gradleText.includes("noCompress += ['bin', 'gz']"),
+    "android/app/build.gradle must declare noCompress += ['bin', 'gz']"
+  );
+  const defaultConfigIdx = gradleText.indexOf('defaultConfig {');
+  const androidResIdx = gradleText.indexOf('androidResources {');
+  assert.ok(defaultConfigIdx >= 0 && androidResIdx > defaultConfigIdx, 'androidResources must sit outside defaultConfig');
+  assert.ok(!gradleText.includes("aaptOptions {"), 'Legacy misplaced aaptOptions block should be removed');
+
+  assert.ok(fs.existsSync(ANDROID_ASSETS_DIR), 'Staged Android assets directory must exist');
+  const stagedManifest = path.join(ANDROID_ASSETS_DIR, 'manifest.json');
+  assert.ok(fs.existsSync(stagedManifest), 'Staged Android assets must include manifest.json');
+  let stagedBinCount = 0;
+  let stagedBytesTotal = 0;
+  for (const lang of manifest.languages) {
+    for (const layer of ['core', 'extended'] as const) {
+      const p = lang[layer];
+      if (!p) continue;
+      assert.equal(p.bundledInApk, true, `Pack must declare bundledInApk=true: ${lang.code}:${layer}`);
+      assert.ok(
+        typeof p.apkAssetPath === 'string' && p.apkAssetPath.endsWith('.db.gz.bin'),
+        `Pack apkAssetPath must end with .db.gz.bin: ${lang.code}:${layer} -> ${p.apkAssetPath}`
+      );
+      const stagedPath = path.join(REPO_ROOT, 'android', 'app', 'src', 'main', 'assets', p.apkAssetPath);
+      assert.ok(fs.existsSync(stagedPath), `Staged APK pack missing: ${stagedPath}`);
+      const st = fs.statSync(stagedPath);
+      assert.equal(st.size, p.compressedSizeBytes, `Staged byte size mismatch for ${p.apkAssetPath}`);
+      const magic = Buffer.alloc(2);
+      const fd = fs.openSync(stagedPath, 'r');
+      fs.readSync(fd, magic, 0, 2, 0);
+      fs.closeSync(fd);
+      assert.ok(magic[0] === 0x1f && magic[1] === 0x8b, `Staged pack missing GZIP magic 1f 8b: ${p.apkAssetPath}`);
+      assert.equal(sha256File(stagedPath), p.compressedSha256, `Staged SHA mismatch for ${p.apkAssetPath}`);
+      stagedBinCount += 1;
+      stagedBytesTotal += st.size;
     }
-    assert.equal(stagedGzCount, 7, 'Exactly 7 compact packs should be staged in Android assets');
-    console.log('  [PASS] Android assets compact staging & noCompress gz verified (7/7 SHA-256 OK)');
   }
+  assert.equal(stagedBinCount, 13, 'Exactly 13 full-bundle .db.gz.bin packs must be staged in Android assets');
+  assert.equal(stagedBytesTotal, manifest.totals.totalCompressedBytes, 'Staged total bytes must match manifest');
+
+  // Ensure zero raw .db or raw .db.gz files linger in staged Android assets
+  const findAllFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...findAllFiles(full));
+      else out.push(full);
+    }
+    return out;
+  };
+  const stagedFiles = findAllFiles(ANDROID_ASSETS_DIR);
+  const rawDbFiles = stagedFiles.filter((f) => f.endsWith('.db'));
+  const rawGzFiles = stagedFiles.filter((f) => f.endsWith('.db.gz'));
+  assert.equal(rawDbFiles.length, 0, `No raw .db files allowed in staged assets: ${rawDbFiles.join(', ')}`);
+  assert.equal(rawGzFiles.length, 0, `No raw .db.gz files allowed in staged assets (use .db.gz.bin): ${rawGzFiles.join(', ')}`);
+  console.log(
+    `  [PASS] Android assets full staging & androidResources noCompress verified (13/13 .db.gz.bin, ${stagedBytesTotal} B, 0 raw .db)`
+  );
 
   // 3. Verify all locally present .db.gz files, selective streaming extraction, PRAGMA quick_check & search
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lexica_036_test_'));
@@ -430,11 +475,22 @@ print(json.dumps({
   }
   console.log('  [PASS] Native v3 bridge (mixed library-ref/embedded + missingLibraryPacks honesty) verified');
 
-  // 8. OfflineLibraryService static manifest check & Java plugin hygiene
+  // 8. OfflineLibraryService static manifest check, UI honesty & Java plugin hygiene
   const staticManifest = offlineLibraryService.getStaticManifest();
-  assert.equal(staticManifest.libraryVersion, '1.0.0');
+  assert.equal(staticManifest.libraryVersion, '1.1.0');
   assert.equal(offlineLibraryService.isLocallyAvailable('en', 'core'), true);
   assert.equal(offlineLibraryService.isLocallyAvailable('en', 'extended'), false);
+  assert.equal(offlineLibraryService.isLocallyAvailable('ar', 'core'), true);
+  assert.equal(offlineLibraryService.isLocallyAvailable('fr', 'core'), true);
+  assert.equal(offlineLibraryService.isLocallyAvailable('zh', 'core'), true);
+
+  // Ensure Companion Archive copy has been removed from Library UI and FirstLaunch modal
+  const modalText = fs.readFileSync(path.join(REPO_ROOT, 'src/components/FirstLaunchLibraryModal.tsx'), 'utf8');
+  const libraryText = fs.readFileSync(path.join(REPO_ROOT, 'src/components/LanguageLibraryScreen.tsx'), 'utf8');
+  assert.ok(!modalText.includes('Import Companion Archive'), 'Modal must not prompt for Companion Archive import');
+  assert.ok(!modalText.includes('Requires Companion Archive'), 'Modal must not say Requires Companion Archive');
+  assert.ok(!libraryText.includes('Import Companion Archive'), 'Library screen must not prompt for Companion Archive import');
+  assert.ok(!libraryText.includes('Requires Companion Archive'), 'Library screen must not say Requires Companion Archive');
 
   const javaText = fs.readFileSync(
     path.join(REPO_ROOT, 'android/app/src/main/java/com/lexica/dictionary/EnglishPackInstallerPlugin.java'),
@@ -449,13 +505,18 @@ print(json.dumps({
     'missingLibraryPacks',
     'library-ref',
     'streamDecompressLibraryAsset',
+    'resolvePackApkAssetPath',
+    'isValidGzipStream',
+    'findExistingApkAssetPath',
+    'bundledCompressedBytes',
+    'isFullBundle',
   ]) {
     assert.ok(javaText.includes(sym), `Java plugin missing required symbol: ${sym}`);
   }
   assert.ok(!javaText.includes('JSObject dummy = null;'), 'Stray dummy var must not exist in Java plugin');
-  console.log('  [PASS] OfflineLibraryService & Java plugin contract checks passed');
+  console.log('  [PASS] OfflineLibraryService, UI cleanup & Java plugin contract checks passed');
 
-  console.log('\nALL ASSIGNMENT 036 TESTS PASSED.');
+  console.log('\nALL ASSIGNMENT 037 TESTS PASSED.');
 }
 
 runTests().catch((err) => {

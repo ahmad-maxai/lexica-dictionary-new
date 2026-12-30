@@ -725,13 +725,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
     }
 
     private JSONObject loadLibraryManifest() {
-        File importedManifest = new File(getLibraryDir(), "manifest.json");
-        if (importedManifest.exists() && importedManifest.length() > 0L) {
-            try {
-                return new JSONObject(readTextFile(importedManifest));
-            } catch (Exception ignored) {
-            }
-        }
+        // Assignment 037: The APK's own bundled dictionary-library/manifest.json is authoritative.
         String assetJson = readAssetTextIfExists(LIBRARY_MANIFEST_ASSET);
         if (assetJson != null && !assetJson.trim().isEmpty()) {
             try {
@@ -739,29 +733,75 @@ public class EnglishPackInstallerPlugin extends Plugin {
             } catch (Exception ignored) {
             }
         }
+        File importedManifest = new File(getLibraryDir(), "manifest.json");
+        if (importedManifest.exists() && importedManifest.length() > 0L) {
+            try {
+                return new JSONObject(readTextFile(importedManifest));
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private String resolvePackApkAssetPath(JSONObject packObj) {
+        if (packObj == null) return "";
+        String apkAssetPath = packObj.optString("apkAssetPath", "");
+        if (!apkAssetPath.isEmpty()) return apkAssetPath;
+        String assetPath = packObj.optString("assetPath", "");
+        if (!assetPath.isEmpty()) {
+            return assetPath.endsWith(".bin") ? assetPath : assetPath + ".bin";
+        }
+        return "";
+    }
+
+    private boolean isValidGzipStream(InputStream is) {
+        try {
+            int b0 = is.read();
+            int b1 = is.read();
+            return b0 == 0x1f && b1 == 0x8b;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private String findExistingApkAssetPath(String preferredPath, String fallbackPath) {
+        String[] candidates = new String[] { preferredPath, fallbackPath };
+        for (String candidate : candidates) {
+            if (candidate == null || candidate.isEmpty()) continue;
+            if (candidate.contains("..") || candidate.contains("\\") || candidate.startsWith("/")) continue;
+            try (InputStream is = getContext().getAssets().open(candidate)) {
+                if (is != null && isValidGzipStream(is)) {
+                    return candidate;
+                }
+            } catch (IOException ignored) {
+            }
+        }
         return null;
     }
 
     /**
-     * Checks whether a library asset (e.g. "dictionary-library/english/lexica_english_core.db.gz")
-     * is locally available from the imported Companion Archive or bundled APK assets.
-     * Returns "companion-imported", "bundled-apk", or null.
+     * Checks whether a library asset is physically bundled in the APK (verified by GZIP magic bytes)
+     * or optionally present in lexica_library/. Always prioritizes bundled APK assets.
+     * Returns "bundled-apk", "companion-imported", or null.
      */
     private String getLibraryAssetSource(String assetPath) {
         if (assetPath == null || assetPath.isEmpty()) return null;
         if (assetPath.contains("..") || assetPath.contains("\\") || assetPath.startsWith("/")) return null;
+        String altPath = assetPath.endsWith(".bin")
+            ? assetPath.substring(0, assetPath.length() - 4)
+            : assetPath + ".bin";
+        if (findExistingApkAssetPath(assetPath, altPath) != null) {
+            return "bundled-apk";
+        }
         String rel = assetPath.startsWith("dictionary-library/")
             ? assetPath.substring("dictionary-library/".length())
             : assetPath;
-        File companionFile = new File(getLibraryDir(), rel);
-        if (companionFile.isFile() && companionFile.length() > 0L) {
-            return "companion-imported";
-        }
-        try (InputStream is = getContext().getAssets().open(assetPath)) {
-            if (is != null) {
-                return "bundled-apk";
+        String relGz = rel.endsWith(".bin") ? rel.substring(0, rel.length() - 4) : rel;
+        for (String r : new String[] { relGz, rel }) {
+            File companionFile = new File(getLibraryDir(), r);
+            if (companionFile.isFile() && companionFile.length() > 0L) {
+                return "companion-imported";
             }
-        } catch (IOException ignored) {
         }
         return null;
     }
@@ -774,10 +814,21 @@ public class EnglishPackInstallerPlugin extends Plugin {
             String rel = assetPath.startsWith("dictionary-library/")
                 ? assetPath.substring("dictionary-library/".length())
                 : assetPath;
-            File companionFile = new File(getLibraryDir(), rel);
+            String relGz = rel.endsWith(".bin") ? rel.substring(0, rel.length() - 4) : rel;
+            File companionFile = new File(getLibraryDir(), relGz);
+            if (!companionFile.isFile()) {
+                companionFile = new File(getLibraryDir(), rel);
+            }
             return new BufferedInputStream(new FileInputStream(companionFile), IO_BUFFER_SIZE);
         }
-        return new BufferedInputStream(getContext().getAssets().open(assetPath), IO_BUFFER_SIZE);
+        String altPath = assetPath.endsWith(".bin")
+            ? assetPath.substring(0, assetPath.length() - 4)
+            : assetPath + ".bin";
+        String resolved = findExistingApkAssetPath(assetPath, altPath);
+        if (resolved == null) {
+            throw new IOException("Bundled APK asset not found or invalid gzip: " + assetPath);
+        }
+        return new BufferedInputStream(getContext().getAssets().open(resolved), IO_BUFFER_SIZE);
     }
 
     private JSONObject findLibraryPackRecord(JSONObject libManifest, String lang, String layer) {
@@ -906,6 +957,8 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 JSONArray langsOut = new JSONArray();
                 long totalInstalledBytes = 0L;
                 long totalLocalCompressedBytes = 0L;
+                long bundledCompressedBytes = 0L;
+                int totalLibraryPacks = 0;
                 int bundledCount = 0;
                 int companionCount = 0;
 
@@ -919,21 +972,26 @@ public class EnglishPackInstallerPlugin extends Plugin {
                             for (String layer : new String[] { "core", "extended" }) {
                                 JSONObject p = outLang.optJSONObject(layer);
                                 if (p == null) continue;
-                                String assetPath = p.optString("assetPath", "");
+                                totalLibraryPacks += 1;
+                                String assetPath = resolvePackApkAssetPath(p);
                                 String sourceKind = getLibraryAssetSource(assetPath);
                                 String installedFilename = p.optString("installedFilename", "");
                                 File activeDb = new File(packsDir, installedFilename);
                                 boolean installed = activeDb.isFile() && activeDb.length() > 0L;
                                 long installedBytes = installed ? activeDb.length() : 0L;
+                                long compBytes = p.optLong("compressedSizeBytes", 0L);
 
-                                p.put("localSource", sourceKind != null ? sourceKind : "download-required");
+                                p.put("localSource", sourceKind != null ? sourceKind : "unavailable");
                                 p.put("locallyAvailable", sourceKind != null);
                                 p.put("installed", installed);
                                 p.put("installedBytes", installedBytes);
                                 if (installed) totalInstalledBytes += installedBytes;
                                 if (sourceKind != null) {
-                                    totalLocalCompressedBytes += p.optLong("compressedSizeBytes", 0L);
-                                    if ("bundled-apk".equals(sourceKind)) bundledCount += 1;
+                                    totalLocalCompressedBytes += compBytes;
+                                    if ("bundled-apk".equals(sourceKind)) {
+                                        bundledCount += 1;
+                                        bundledCompressedBytes += compBytes;
+                                    }
                                     if ("companion-imported".equals(sourceKind)) companionCount += 1;
                                 }
                             }
@@ -946,7 +1004,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 res.put("manifestLoaded", libManifest != null);
                 res.put("libraryVersion", libManifest != null ? libManifest.optString("libraryVersion", "") : "");
                 res.put("hasCompanionLibrary", hasCompanionManifest);
+                res.put("totalLibraryPacks", totalLibraryPacks);
                 res.put("bundledPacksCount", bundledCount);
+                res.put("bundledCompressedBytes", bundledCompressedBytes);
+                res.put("isFullBundle", totalLibraryPacks > 0 && bundledCount == totalLibraryPacks);
                 res.put("companionPacksCount", companionCount);
                 res.put("totalInstalledBytes", totalInstalledBytes);
                 res.put("totalLocalCompressedBytes", totalLocalCompressedBytes);
@@ -1180,11 +1241,11 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     call.reject("PACK_NOT_IN_LIBRARY: " + lang + " " + packLayer + " is not in the offline library.", "PACK_NOT_IN_LIBRARY");
                     return;
                 }
-                String assetPath = packObj.optString("assetPath", "");
+                String assetPath = resolvePackApkAssetPath(packObj);
                 String sourceKind = getLibraryAssetSource(assetPath);
                 if (sourceKind == null) {
                     call.reject(
-                        "LIBRARY_ASSET_MISSING: " + lang + " " + packLayer + " is not bundled in this APK. Import the Companion Offline Dictionary Archive first.",
+                        "LIBRARY_ASSET_MISSING: " + lang + " " + packLayer + " is not available inside the installed APK.",
                         "LIBRARY_ASSET_MISSING"
                     );
                     return;
@@ -1285,10 +1346,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         if (packObj == null) {
                             throw new IOException("Not found in library manifest: " + lang + " " + packLayer);
                         }
-                        String assetPath = packObj.optString("assetPath", "");
+                        String assetPath = resolvePackApkAssetPath(packObj);
                         String sourceKind = getLibraryAssetSource(assetPath);
                         if (sourceKind == null) {
-                            throw new IOException("Asset not available locally (import Companion Archive): " + lang + " " + packLayer);
+                            throw new IOException("Asset not bundled in APK: " + lang + " " + packLayer);
                         }
                         String installedFilename = packObj.optString("installedFilename", "");
                         long expectedUncompressed = packObj.optLong("uncompressedSizeBytes", 0L);
@@ -1476,7 +1537,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         ? findLibraryPackByInstalledFilename(libManifest, spec.filename)
                         : null;
                     if (libPack != null) {
-                        String assetPath = libPack.optString("assetPath", "");
+                        String assetPath = resolvePackApkAssetPath(libPack);
                         String sourceKind = getLibraryAssetSource(assetPath);
                         if (sourceKind != null) {
                             String actualSha = computeFileSha256(dbFile);
@@ -1571,6 +1632,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         packObj.put("storageMode", storageMode);
                         if (matchedLib != null) {
                             packObj.put("assetPath", matchedLib.optString("assetPath", ""));
+                            packObj.put("apkAssetPath", resolvePackApkAssetPath(matchedLib));
                             packObj.put("compressedSha256", matchedLib.optString("compressedSha256", ""));
                             packObj.put("packVersion", matchedLib.optString("packVersion", ""));
                         } else {
@@ -2092,10 +2154,13 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     ExtractedEntryInfo extracted = extractedMap.get(spec.archiveEntry);
 
                     if ("library-ref".equals(storageMode) && extracted == null) {
-                        String assetPath = pObj.optString("assetPath", "");
+                        String assetPath = pObj.optString("apkAssetPath", "");
+                        if (assetPath.isEmpty()) {
+                            assetPath = pObj.optString("assetPath", "");
+                        }
                         if (assetPath.isEmpty()) {
                             JSONObject libRec = findLibraryPackByInstalledFilename(localLibManifest, spec.filename);
-                            if (libRec != null) assetPath = libRec.optString("assetPath", "");
+                            if (libRec != null) assetPath = resolvePackApkAssetPath(libRec);
                         }
                         String sourceKind = getLibraryAssetSource(assetPath);
                         if (sourceKind == null) {

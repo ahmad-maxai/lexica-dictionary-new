@@ -93,7 +93,7 @@ export interface MissingLibraryPackDescriptor {
   reason: string;
 }
 
-export type OfflineLibraryLocalSource = 'bundled-apk' | 'companion-imported' | 'download-required';
+export type OfflineLibraryLocalSource = 'bundled-apk' | 'companion-imported' | 'unavailable';
 
 export interface OfflineLibraryPack {
   packId: string;
@@ -106,6 +106,7 @@ export interface OfflineLibraryPack {
   filename: string;
   installedFilename: string;
   assetPath: string;
+  apkAssetPath?: string;
   releaseTag: string;
   downloadUrl: string;
   compressedSizeBytes: number;
@@ -119,6 +120,7 @@ export interface OfflineLibraryPack {
   totalSenses: number;
   totalWordForms: number;
   conflictCount?: number;
+  bundledInApk?: boolean;
   bundledInCompactApk: boolean;
   availableInCompanionArchive: boolean;
   requiredFreeBytes: number;
@@ -154,10 +156,10 @@ export interface OfflineLibraryUnavailablePack {
 
 export interface OfflineLibraryDistributionStrategy {
   recommended: string;
+  fullApkBundled?: boolean;
+  bundledLanguages?: string[];
   compactApkLanguages: string[];
-  companionArchiveFilename: string;
-  companionArchiveReleaseTag: string;
-  companionArchiveUrl: string;
+  requiresCompanionArchive?: boolean;
 }
 
 export interface OfflineLibraryTotals {
@@ -165,6 +167,8 @@ export interface OfflineLibraryTotals {
   totalAvailablePacks: number;
   totalCompressedBytes: number;
   totalUncompressedBytes: number;
+  bundledApkPacks?: number;
+  bundledApkCompressedBytes?: number;
   compactApkPacks: number;
   compactApkCompressedBytes: number;
   compactApkUncompressedBytes: number;
@@ -174,7 +178,10 @@ export interface OfflineLibraryStatus {
   manifestLoaded: boolean;
   libraryVersion: string;
   hasCompanionLibrary: boolean;
+  totalLibraryPacks?: number;
   bundledPacksCount: number;
+  bundledCompressedBytes?: number;
+  isFullBundle?: boolean;
   companionPacksCount: number;
   totalInstalledBytes: number;
   totalLocalCompressedBytes: number;
