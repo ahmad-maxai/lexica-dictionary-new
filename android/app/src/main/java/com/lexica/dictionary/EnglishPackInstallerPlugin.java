@@ -54,6 +54,9 @@ import org.json.JSONObject;
 public class EnglishPackInstallerPlugin extends Plugin {
 
     private static final String PACKS_SUBDIR = "lexica_packs";
+    private static final String LIBRARY_SUBDIR = "lexica_library";
+    private static final String LIBRARY_MANIFEST_ASSET = "dictionary-library/manifest.json";
+    private static final String LIBRARY_STAGE_SUBDIR = "library_stage";
     private static final String BACKUP_STAGE_SUBDIR = "backup_stage";
     private static final String ACTIVE_DB_NAME = "lexica_englishSQLite.db";
     private static final String TMP_DB_NAME = "lexica_englishSQLite.db.tmp";
@@ -67,7 +70,8 @@ public class EnglishPackInstallerPlugin extends Plugin {
     private static final String BACKUP_ENTRY_ENGLISH_DB = "packs/lexica_englishSQLite.db";
     private static final String BACKUP_FORMAT = "lexica-offline-backup";
     private static final int BACKUP_FORMAT_VERSION_V1 = 1;
-    private static final int BACKUP_FORMAT_VERSION = 2;
+    private static final int BACKUP_FORMAT_VERSION_V2 = 2;
+    private static final int BACKUP_FORMAT_VERSION = 3;
     private static final int MAX_JSON_ENTRY_BYTES = 8 * 1024 * 1024;
 
     private static final class PackSpec {
@@ -119,6 +123,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
     private volatile String pendingExportStateJson = "";
     private volatile boolean pendingExportIncludeEnglish = true;
     private volatile boolean pendingExportIncludeExtended = true;
+    private volatile boolean pendingExportForceEmbedAll = false;
     private volatile String pendingExportAppVersion = "1.2.0";
     private volatile String pendingExportScope = "full";
     private volatile Set<String> pendingExportSelectedLangs = null;
@@ -691,12 +696,669 @@ public class EnglishPackInstallerPlugin extends Plugin {
         }
     }
 
+    private File getLibraryDir() {
+        File dir = new File(getContext().getNoBackupFilesDir(), LIBRARY_SUBDIR);
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private String readAssetTextIfExists(String assetPath) {
+        try (InputStream is = getContext().getAssets().open(assetPath);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = is.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_JSON_ENTRY_BYTES) {
+                    return null;
+                }
+                baos.write(buf, 0, n);
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private JSONObject loadLibraryManifest() {
+        File importedManifest = new File(getLibraryDir(), "manifest.json");
+        if (importedManifest.exists() && importedManifest.length() > 0L) {
+            try {
+                return new JSONObject(readTextFile(importedManifest));
+            } catch (Exception ignored) {
+            }
+        }
+        String assetJson = readAssetTextIfExists(LIBRARY_MANIFEST_ASSET);
+        if (assetJson != null && !assetJson.trim().isEmpty()) {
+            try {
+                return new JSONObject(assetJson);
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks whether a library asset (e.g. "dictionary-library/english/lexica_english_core.db.gz")
+     * is locally available from the imported Companion Archive or bundled APK assets.
+     * Returns "companion-imported", "bundled-apk", or null.
+     */
+    private String getLibraryAssetSource(String assetPath) {
+        if (assetPath == null || assetPath.isEmpty()) return null;
+        if (assetPath.contains("..") || assetPath.contains("\\") || assetPath.startsWith("/")) return null;
+        String rel = assetPath.startsWith("dictionary-library/")
+            ? assetPath.substring("dictionary-library/".length())
+            : assetPath;
+        File companionFile = new File(getLibraryDir(), rel);
+        if (companionFile.isFile() && companionFile.length() > 0L) {
+            return "companion-imported";
+        }
+        try (InputStream is = getContext().getAssets().open(assetPath)) {
+            if (is != null) {
+                return "bundled-apk";
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private InputStream openLibraryAssetStream(String assetPath, String sourceKind) throws IOException {
+        if (assetPath == null || assetPath.contains("..") || assetPath.contains("\\") || assetPath.startsWith("/")) {
+            throw new IOException("Unsafe library asset path: " + assetPath);
+        }
+        if ("companion-imported".equals(sourceKind)) {
+            String rel = assetPath.startsWith("dictionary-library/")
+                ? assetPath.substring("dictionary-library/".length())
+                : assetPath;
+            File companionFile = new File(getLibraryDir(), rel);
+            return new BufferedInputStream(new FileInputStream(companionFile), IO_BUFFER_SIZE);
+        }
+        return new BufferedInputStream(getContext().getAssets().open(assetPath), IO_BUFFER_SIZE);
+    }
+
+    private JSONObject findLibraryPackRecord(JSONObject libManifest, String lang, String layer) {
+        if (libManifest == null) return null;
+        JSONArray langs = libManifest.optJSONArray("languages");
+        if (langs == null) return null;
+        for (int i = 0; i < langs.length(); i++) {
+            JSONObject langObj = langs.optJSONObject(i);
+            if (langObj == null) continue;
+            if (lang.equalsIgnoreCase(langObj.optString("code", ""))) {
+                return langObj.optJSONObject(layer);
+            }
+        }
+        return null;
+    }
+
+    private JSONObject findLibraryPackByInstalledFilename(JSONObject libManifest, String installedFilename) {
+        if (libManifest == null || installedFilename == null) return null;
+        JSONArray langs = libManifest.optJSONArray("languages");
+        if (langs == null) return null;
+        for (int i = 0; i < langs.length(); i++) {
+            JSONObject langObj = langs.optJSONObject(i);
+            if (langObj == null) continue;
+            for (String layer : new String[] { "core", "extended" }) {
+                JSONObject p = langObj.optJSONObject(layer);
+                if (p != null && installedFilename.equals(p.optString("installedFilename", ""))) {
+                    return p;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Streams a compressed .db.gz asset directly from APK assets or lexica_library/ into outFile
+     * via a 32 KB buffer, verifying compressed SHA-256 and uncompressed SHA-256 on the fly.
+     * Never loads the database into RAM.
+     */
+    private long streamDecompressLibraryAsset(
+        String assetPath,
+        String sourceKind,
+        String expectedCompressedSha,
+        long expectedUncompressedBytes,
+        String expectedUncompressedSha,
+        File outFile,
+        String label
+    ) throws Exception {
+        MessageDigest compDigest = MessageDigest.getInstance("SHA-256");
+        MessageDigest rawDigest = MessageDigest.getInstance("SHA-256");
+        byte[] buf = new byte[IO_BUFFER_SIZE];
+        long totalOut = 0L;
+        long lastEmitMs = 0L;
+        long progressTotal = expectedUncompressedBytes > 0L ? expectedUncompressedBytes : 10_000_000L;
+
+        try (InputStream baseIn = openLibraryAssetStream(assetPath, sourceKind)) {
+            InputStream hashingIn = new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    int b = baseIn.read();
+                    if (b >= 0) compDigest.update((byte) b);
+                    return b;
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    int n = baseIn.read(b, off, len);
+                    if (n > 0) compDigest.update(b, off, n);
+                    return n;
+                }
+            };
+            try (GZIPInputStream gzin = new GZIPInputStream(hashingIn, IO_BUFFER_SIZE);
+                 FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                int n;
+                while ((n = gzin.read(buf)) != -1) {
+                    if (cancelRequested.get()) {
+                        throw new InterruptedException("Extraction cancelled by user.");
+                    }
+                    rawDigest.update(buf, 0, n);
+                    fos.write(buf, 0, n);
+                    totalOut += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmitMs >= 160 || totalOut >= progressTotal) {
+                        lastEmitMs = now;
+                        emitProgress(
+                            "extracting",
+                            Math.min(totalOut, progressTotal),
+                            progressTotal,
+                            "Extracting " + label + " offline..."
+                        );
+                    }
+                }
+                fos.getFD().sync();
+            }
+        }
+
+        String actualCompSha = toHex(compDigest.digest());
+        String actualRawSha = toHex(rawDigest.digest());
+        if (expectedCompressedSha != null && !expectedCompressedSha.isEmpty()
+                && !expectedCompressedSha.equalsIgnoreCase(actualCompSha)) {
+            throw new IOException("Compressed SHA-256 mismatch for " + label + ".");
+        }
+        if (expectedUncompressedBytes > 0L && totalOut != expectedUncompressedBytes) {
+            throw new IOException("Uncompressed size mismatch for " + label + ": got " + totalOut + ", expected " + expectedUncompressedBytes);
+        }
+        if (expectedUncompressedSha != null && !expectedUncompressedSha.isEmpty()
+                && !expectedUncompressedSha.equalsIgnoreCase(actualRawSha)) {
+            throw new IOException("Uncompressed SHA-256 mismatch for " + label + ".");
+        }
+        return totalOut;
+    }
+
+    /**
+     * Reports the unified offline dictionary library status across all 7 languages,
+     * distinguishing "bundled-apk", "companion-imported", and "download-required" packs
+     * alongside actual installed SQLite DB sizes on disk.
+     */
+    @PluginMethod
+    public void getOfflineLibraryStatus(PluginCall call) {
+        statusExecutor.execute(() -> {
+            try {
+                File packsDir = getPacksDir();
+                JSONObject libManifest = loadLibraryManifest();
+                File companionManifestFile = new File(getLibraryDir(), "manifest.json");
+                boolean hasCompanionManifest = companionManifestFile.isFile() && companionManifestFile.length() > 0L;
+
+                JSONArray langsOut = new JSONArray();
+                long totalInstalledBytes = 0L;
+                long totalLocalCompressedBytes = 0L;
+                int bundledCount = 0;
+                int companionCount = 0;
+
+                if (libManifest != null) {
+                    JSONArray langs = libManifest.optJSONArray("languages");
+                    if (langs != null) {
+                        for (int i = 0; i < langs.length(); i++) {
+                            JSONObject langObj = langs.optJSONObject(i);
+                            if (langObj == null) continue;
+                            JSONObject outLang = new JSONObject(langObj.toString());
+                            for (String layer : new String[] { "core", "extended" }) {
+                                JSONObject p = outLang.optJSONObject(layer);
+                                if (p == null) continue;
+                                String assetPath = p.optString("assetPath", "");
+                                String sourceKind = getLibraryAssetSource(assetPath);
+                                String installedFilename = p.optString("installedFilename", "");
+                                File activeDb = new File(packsDir, installedFilename);
+                                boolean installed = activeDb.isFile() && activeDb.length() > 0L;
+                                long installedBytes = installed ? activeDb.length() : 0L;
+
+                                p.put("localSource", sourceKind != null ? sourceKind : "download-required");
+                                p.put("locallyAvailable", sourceKind != null);
+                                p.put("installed", installed);
+                                p.put("installedBytes", installedBytes);
+                                if (installed) totalInstalledBytes += installedBytes;
+                                if (sourceKind != null) {
+                                    totalLocalCompressedBytes += p.optLong("compressedSizeBytes", 0L);
+                                    if ("bundled-apk".equals(sourceKind)) bundledCount += 1;
+                                    if ("companion-imported".equals(sourceKind)) companionCount += 1;
+                                }
+                            }
+                            langsOut.put(outLang);
+                        }
+                    }
+                }
+
+                JSObject res = new JSObject();
+                res.put("manifestLoaded", libManifest != null);
+                res.put("libraryVersion", libManifest != null ? libManifest.optString("libraryVersion", "") : "");
+                res.put("hasCompanionLibrary", hasCompanionManifest);
+                res.put("bundledPacksCount", bundledCount);
+                res.put("companionPacksCount", companionCount);
+                res.put("totalInstalledBytes", totalInstalledBytes);
+                res.put("totalLocalCompressedBytes", totalLocalCompressedBytes);
+                res.put("availableStorageBytes", getAvailableStorageBytes(packsDir));
+                res.put("languages", langsOut);
+                if (libManifest != null) {
+                    res.put("distributionStrategy", libManifest.optJSONObject("distributionStrategy"));
+                    res.put("totals", libManifest.optJSONObject("totals"));
+                    res.put("unavailablePacks", libManifest.optJSONArray("unavailablePacks"));
+                }
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("LIBRARY_STATUS_FAILED: " + e.getMessage(), "LIBRARY_STATUS_FAILED", e);
+            }
+        });
+    }
+
+    /**
+     * Imports a single Companion Offline Dictionary Archive (lexica-dictionary-library-v*.zip)
+     * into private no_backup/lexica_library/ via SAF streaming copy + SHA-256 verification.
+     */
+    @PluginMethod
+    public void importLibraryArchive(PluginCall call) {
+        if (installInProgress.get()) {
+            call.reject("INSTALL_IN_PROGRESS: Wait for active extraction/download to finish.", "INSTALL_IN_PROGRESS");
+            return;
+        }
+        if (!backupInProgress.compareAndSet(false, true)) {
+            call.reject("BACKUP_IN_PROGRESS: Another archive operation is already in progress.", "BACKUP_IN_PROGRESS");
+            return;
+        }
+        cancelRequested.set(false);
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                new String[] { "application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*" }
+            );
+            startActivityForResult(call, intent, "handleImportLibraryArchiveResult");
+        } catch (Exception e) {
+            backupInProgress.set(false);
+            call.reject("LIBRARY_PICKER_FAILED: " + e.getMessage(), "LIBRARY_PICKER_FAILED", e);
+        }
+    }
+
+    @ActivityCallback
+    private void handleImportLibraryArchiveResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            backupInProgress.set(false);
+            return;
+        }
+        if (result == null
+                || result.getResultCode() != Activity.RESULT_OK
+                || result.getData() == null
+                || result.getData().getData() == null) {
+            backupInProgress.set(false);
+            call.reject("Library archive import cancelled.", "LIBRARY_IMPORT_CANCELLED");
+            return;
+        }
+        final Uri sourceUri = result.getData().getData();
+        executor.execute(() -> {
+            File libDir = getLibraryDir();
+            File stageDir = new File(libDir, LIBRARY_STAGE_SUBDIR);
+            try {
+                deleteDirectoryRecursive(stageDir);
+                if (!stageDir.mkdirs() && !stageDir.exists()) {
+                    throw new IOException("Unable to create library staging directory.");
+                }
+                emitProgress("importing_library", 0L, 100L, "Reading Companion Offline Dictionary Archive...");
+
+                String manifestJson = null;
+                Map<String, String> extractedShaByAsset = new HashMap<>();
+                byte[] buf = new byte[IO_BUFFER_SIZE];
+
+                try (InputStream rawIn = getContext().getContentResolver().openInputStream(sourceUri)) {
+                    if (rawIn == null) {
+                        throw new IOException("Unable to open selected companion archive.");
+                    }
+                    try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(rawIn, IO_BUFFER_SIZE))) {
+                        ZipEntry entry;
+                        while ((entry = zis.getNextEntry()) != null) {
+                            String name = entry.getName();
+                            if (entry.isDirectory()) {
+                                zis.closeEntry();
+                                continue;
+                            }
+                            if (name.contains("..") || name.contains("\\") || name.startsWith("/")) {
+                                throw new IOException("Unsafe path in companion archive: " + name);
+                            }
+                            if ("dictionary-library/manifest.json".equals(name)) {
+                                manifestJson = new String(readSmallZipEntry(zis, MAX_JSON_ENTRY_BYTES), StandardCharsets.UTF_8);
+                            } else if (name.startsWith("dictionary-library/") && name.endsWith(".db.gz")) {
+                                String rel = name.substring("dictionary-library/".length());
+                                File dst = new File(stageDir, rel);
+                                File parent = dst.getParentFile();
+                                if (parent != null && !parent.exists()) {
+                                    //noinspection ResultOfMethodCallIgnored
+                                    parent.mkdirs();
+                                }
+                                long avail = getAvailableStorageBytes(libDir);
+                                long expectedSize = entry.getSize();
+                                if (expectedSize > 0L && avail < expectedSize + STORAGE_SAFETY_MARGIN_BYTES) {
+                                    throw new IOException("Insufficient storage space to import " + rel + ".");
+                                }
+                                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                                long written = 0L;
+                                long lastEmitMs = 0L;
+                                try (FileOutputStream fos = new FileOutputStream(dst, false)) {
+                                    int n;
+                                    while ((n = zis.read(buf)) != -1) {
+                                        if (cancelRequested.get()) {
+                                            throw new InterruptedException("Library import cancelled.");
+                                        }
+                                        digest.update(buf, 0, n);
+                                        fos.write(buf, 0, n);
+                                        written += n;
+                                        long now = System.currentTimeMillis();
+                                        if (now - lastEmitMs >= 200) {
+                                            lastEmitMs = now;
+                                            long denom = expectedSize > 0L ? expectedSize : 60_000_000L;
+                                            emitProgress("importing_library", Math.min(written, denom), denom, "Importing " + dst.getName() + "...");
+                                        }
+                                    }
+                                    fos.getFD().sync();
+                                }
+                                extractedShaByAsset.put(name, toHex(digest.digest()));
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+                }
+
+                if (manifestJson == null) {
+                    throw new IOException("Selected archive is missing dictionary-library/manifest.json.");
+                }
+                JSONObject manifest = new JSONObject(manifestJson);
+                if (!"lexica-offline-dictionary-library".equals(manifest.optString("format", ""))) {
+                    throw new IOException("Unrecognized companion library archive format.");
+                }
+
+                // Verify every declared asset's SHA-256 before moving anything into lexica_library/
+                JSONArray langs = manifest.optJSONArray("languages");
+                int verifiedCount = 0;
+                if (langs != null) {
+                    for (int i = 0; i < langs.length(); i++) {
+                        JSONObject lObj = langs.optJSONObject(i);
+                        if (lObj == null) continue;
+                        for (String layer : new String[] { "core", "extended" }) {
+                            JSONObject p = lObj.optJSONObject(layer);
+                            if (p == null) continue;
+                            String assetPath = p.optString("assetPath", "");
+                            String expectedSha = p.optString("compressedSha256", "");
+                            String actualSha = extractedShaByAsset.get(assetPath);
+                            if (actualSha == null) {
+                                continue;
+                            }
+                            if (!expectedSha.equalsIgnoreCase(actualSha)) {
+                                throw new IOException("SHA-256 verification failed for " + assetPath + ".");
+                            }
+                            verifiedCount += 1;
+                        }
+                    }
+                }
+
+                if (verifiedCount == 0) {
+                    throw new IOException("No verified dictionary packs were found inside the archive.");
+                }
+
+                // Move verified files atomically into lexica_library/
+                for (String assetPath : extractedShaByAsset.keySet()) {
+                    String rel = assetPath.substring("dictionary-library/".length());
+                    File staged = new File(stageDir, rel);
+                    File target = new File(libDir, rel);
+                    File parent = target.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        parent.mkdirs();
+                    }
+                    deleteIfExists(target);
+                    if (!staged.renameTo(target)) {
+                        throw new IOException("Failed to activate imported library asset: " + rel);
+                    }
+                }
+                writeTextFile(new File(libDir, "manifest.json"), manifestJson);
+
+                JSObject res = new JSObject();
+                res.put("imported", true);
+                res.put("libraryVersion", manifest.optString("libraryVersion", ""));
+                res.put("importedPacksCount", verifiedCount);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("LIBRARY_IMPORT_FAILED: " + e.getMessage(), "LIBRARY_IMPORT_FAILED", e);
+            } finally {
+                deleteDirectoryRecursive(stageDir);
+                backupInProgress.set(false);
+            }
+        });
+    }
+
+    /**
+     * Streams a single pack (Core or Extended) directly from the bundled APK assets or
+     * imported Companion Archive into lexica_packs/, with SHA-256 verification, SQLite
+     * PRAGMA quick_check, atomic activation, rollback, and cancellation support.
+     * Never deletes the original compressed library asset.
+     */
+    @PluginMethod
+    public void extractLibraryPack(PluginCall call) {
+        String lang = headerOrEmpty(call.getString("lang", "")).toLowerCase(Locale.US);
+        String packLayer = headerOrEmpty(call.getString("packLayer", "core")).toLowerCase(Locale.US);
+        if (lang.isEmpty()) {
+            call.reject("INVALID_ARGS: Missing lang parameter.", "INVALID_ARGS");
+            return;
+        }
+        if (!"core".equals(packLayer) && !"extended".equals(packLayer)) {
+            call.reject("INVALID_ARGS: packLayer must be 'core' or 'extended'.", "INVALID_ARGS");
+            return;
+        }
+        if (!installInProgress.compareAndSet(false, true)) {
+            call.reject("INSTALL_IN_PROGRESS: Another installation is already in progress.", "INSTALL_IN_PROGRESS");
+            return;
+        }
+        cancelRequested.set(false);
+        executor.execute(() -> {
+            File tmpDb = null;
+            try {
+                JSONObject libManifest = loadLibraryManifest();
+                JSONObject packObj = findLibraryPackRecord(libManifest, lang, packLayer);
+                if (packObj == null) {
+                    call.reject("PACK_NOT_IN_LIBRARY: " + lang + " " + packLayer + " is not in the offline library.", "PACK_NOT_IN_LIBRARY");
+                    return;
+                }
+                String assetPath = packObj.optString("assetPath", "");
+                String sourceKind = getLibraryAssetSource(assetPath);
+                if (sourceKind == null) {
+                    call.reject(
+                        "LIBRARY_ASSET_MISSING: " + lang + " " + packLayer + " is not bundled in this APK. Import the Companion Offline Dictionary Archive first.",
+                        "LIBRARY_ASSET_MISSING"
+                    );
+                    return;
+                }
+                String installedFilename = packObj.optString("installedFilename", "");
+                long expectedUncompressed = packObj.optLong("uncompressedSizeBytes", 0L);
+                String expectedCompSha = packObj.optString("compressedSha256", "");
+                String expectedRawSha = packObj.optString("uncompressedSha256", "");
+                long requiredBytes = packObj.optLong("requiredFreeBytes", expectedUncompressed + STORAGE_SAFETY_MARGIN_BYTES);
+
+                File dir = getPacksDir();
+                long avail = getAvailableStorageBytes(dir);
+                if (avail < requiredBytes) {
+                    call.reject(
+                        "INSUFFICIENT_STORAGE: Need at least " + (requiredBytes / (1024L * 1024L)) + " MB free to extract " + installedFilename + ".",
+                        "INSUFFICIENT_STORAGE"
+                    );
+                    return;
+                }
+
+                String label = lang.toUpperCase(Locale.US) + " " + ("extended".equals(packLayer) ? "Extended" : "Core");
+                File activeDb = new File(dir, installedFilename);
+                tmpDb = new File(dir, installedFilename + ".extract.tmp");
+                File bakDb = new File(dir, installedFilename + ".extract.bak");
+                deleteIfExists(tmpDb);
+
+                long extractedBytes = streamDecompressLibraryAsset(
+                    assetPath,
+                    sourceKind,
+                    expectedCompSha,
+                    expectedUncompressed,
+                    expectedRawSha,
+                    tmpDb,
+                    label
+                );
+
+                emitProgress("verifying", extractedBytes, Math.max(1L, extractedBytes), "Verifying SQLite integrity for " + label + "...");
+                JSObject summary = "extended".equals(packLayer)
+                    ? validateExtendedDatabase(tmpDb)
+                    : validateStagingDatabase(tmpDb);
+
+                atomicReplaceDatabase(tmpDb, activeDb, bakDb);
+                deleteIfExists(bakDb);
+                emitProgress("complete", extractedBytes, Math.max(1L, extractedBytes), label + " installed offline.");
+
+                JSObject res = new JSObject();
+                res.put("installed", true);
+                res.put("lang", lang);
+                res.put("packLayer", packLayer);
+                res.put("localSource", sourceKind);
+                res.put("dbPath", activeDb.getAbsolutePath());
+                res.put("dbSizeBytes", activeDb.length());
+                populateLayerSummary(res, summary, dir);
+                call.resolve(res);
+            } catch (InterruptedException ie) {
+                call.reject("Extraction cancelled.", "INSTALL_CANCELLED");
+            } catch (Exception e) {
+                call.reject("EXTRACTION_FAILED: " + e.getMessage(), "EXTRACTION_FAILED", e);
+            } finally {
+                if (tmpDb != null) deleteIfExists(tmpDb);
+                installInProgress.set(false);
+                cancelRequested.set(false);
+            }
+        });
+    }
+
+    /**
+     * Batch sequential extraction of user-selected packs from the local offline library
+     * (used by the First-Launch Dictionary Selection wizard).
+     */
+    @PluginMethod
+    public void extractLibraryPacks(PluginCall call) {
+        JSONArray requested = call.getArray("packs");
+        if (requested == null || requested.length() == 0) {
+            call.reject("INVALID_ARGS: Missing packs array.", "INVALID_ARGS");
+            return;
+        }
+        if (!installInProgress.compareAndSet(false, true)) {
+            call.reject("INSTALL_IN_PROGRESS: Another installation is already in progress.", "INSTALL_IN_PROGRESS");
+            return;
+        }
+        cancelRequested.set(false);
+        executor.execute(() -> {
+            JSONArray resultsArr = new JSONArray();
+            JSONArray errorsArr = new JSONArray();
+            File dir = getPacksDir();
+            try {
+                JSONObject libManifest = loadLibraryManifest();
+                for (int i = 0; i < requested.length(); i++) {
+                    if (cancelRequested.get()) break;
+                    JSONObject item = requested.optJSONObject(i);
+                    if (item == null) continue;
+                    String lang = item.optString("lang", "").toLowerCase(Locale.US);
+                    String packLayer = item.optString("packLayer", "core").toLowerCase(Locale.US);
+                    File tmpDb = null;
+                    try {
+                        JSONObject packObj = findLibraryPackRecord(libManifest, lang, packLayer);
+                        if (packObj == null) {
+                            throw new IOException("Not found in library manifest: " + lang + " " + packLayer);
+                        }
+                        String assetPath = packObj.optString("assetPath", "");
+                        String sourceKind = getLibraryAssetSource(assetPath);
+                        if (sourceKind == null) {
+                            throw new IOException("Asset not available locally (import Companion Archive): " + lang + " " + packLayer);
+                        }
+                        String installedFilename = packObj.optString("installedFilename", "");
+                        long expectedUncompressed = packObj.optLong("uncompressedSizeBytes", 0L);
+                        long requiredBytes = packObj.optLong("requiredFreeBytes", expectedUncompressed + STORAGE_SAFETY_MARGIN_BYTES);
+                        if (getAvailableStorageBytes(dir) < requiredBytes) {
+                            throw new IOException("Insufficient storage space for " + installedFilename);
+                        }
+                        String label = lang.toUpperCase(Locale.US) + " " + ("extended".equals(packLayer) ? "Extended" : "Core");
+                        File activeDb = new File(dir, installedFilename);
+                        tmpDb = new File(dir, installedFilename + ".extract.tmp");
+                        File bakDb = new File(dir, installedFilename + ".extract.bak");
+                        deleteIfExists(tmpDb);
+
+                        streamDecompressLibraryAsset(
+                            assetPath,
+                            sourceKind,
+                            packObj.optString("compressedSha256", ""),
+                            expectedUncompressed,
+                            packObj.optString("uncompressedSha256", ""),
+                            tmpDb,
+                            label + " (" + (i + 1) + "/" + requested.length() + ")"
+                        );
+                        if ("extended".equals(packLayer)) {
+                            validateExtendedDatabase(tmpDb);
+                        } else {
+                            validateStagingDatabase(tmpDb);
+                        }
+                        atomicReplaceDatabase(tmpDb, activeDb, bakDb);
+                        deleteIfExists(bakDb);
+
+                        JSONObject ok = new JSONObject();
+                        ok.put("lang", lang);
+                        ok.put("packLayer", packLayer);
+                        ok.put("installedBytes", activeDb.length());
+                        ok.put("localSource", sourceKind);
+                        resultsArr.put(ok);
+                    } catch (Exception itemErr) {
+                        JSONObject fail = new JSONObject();
+                        fail.put("lang", lang);
+                        fail.put("packLayer", packLayer);
+                        fail.put("error", itemErr.getMessage());
+                        errorsArr.put(fail);
+                    } finally {
+                        if (tmpDb != null) deleteIfExists(tmpDb);
+                    }
+                }
+
+                JSObject res = new JSObject();
+                res.put("installedCount", resultsArr.length());
+                res.put("failedCount", errorsArr.length());
+                res.put("installed", resultsArr);
+                res.put("errors", errorsArr);
+                res.put("cancelled", cancelRequested.get());
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("BATCH_EXTRACTION_FAILED: " + e.getMessage(), "BATCH_EXTRACTION_FAILED", e);
+            } finally {
+                installInProgress.set(false);
+                cancelRequested.set(false);
+            }
+        });
+    }
+
     /**
      * Phase 5: User-controlled offline backup export using Android Storage Access Framework (ACTION_CREATE_DOCUMENT).
-     * Universal Backup Format v2: creates a single streaming .lexicabackup ZIP containing
-     * bundled_state.json, all selected installed Core & Extended SQLite packs across all 7 languages
-     * (en, ha, yo, ff, ar, fr, zh), and manifest.json with exact byte counts, schema versions, and SHA-256 checksums.
-     * Backward-compatible with v1 readers when English Core is included.
+     * Universal Backup Format v3 (backward-compatible restore for v1, v2 & v3):
+     * - Dynamically scans ALL_PACK_SPECS (all 7 languages, Core & Extended).
+     * - Deduplicates packs matching an available local offline library asset (storageMode="library-ref")
+     *   so backups are dramatically faster and smaller without duplicating bundled DB contents.
+     * - Embeds actual SQLite DB bytes (storageMode="embedded") for any pack NOT recoverable from the local library.
      */
     @PluginMethod
     public void exportBackup(PluginCall call) {
@@ -707,6 +1369,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         }
         boolean includeEnglishPack = Boolean.TRUE.equals(call.getBoolean("includeEnglishPack", true));
         boolean includeExtended = Boolean.TRUE.equals(call.getBoolean("includeExtended", true));
+        boolean forceEmbedAll = Boolean.TRUE.equals(call.getBoolean("forceEmbedAll", false));
         String appVersion = headerOrEmpty(call.getString("appVersion", "1.2.0"));
         if (appVersion.isEmpty()) appVersion = "1.2.0";
         Set<String> selectedLangs = parseLanguageSet(call, "selectedLanguages");
@@ -733,6 +1396,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         pendingExportStateJson = bundledStateJson;
         pendingExportIncludeEnglish = includeEnglishPack;
         pendingExportIncludeExtended = includeExtended;
+        pendingExportForceEmbedAll = forceEmbedAll;
         pendingExportAppVersion = appVersion;
         pendingExportScope = requestedScope;
         pendingExportSelectedLangs = selectedLangs;
@@ -768,6 +1432,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
         final String stateJson = pendingExportStateJson;
         final boolean includeEnglishRequested = pendingExportIncludeEnglish;
         final boolean includeExtended = pendingExportIncludeExtended;
+        final boolean forceEmbedAll = pendingExportForceEmbedAll;
         final String appVersion = pendingExportAppVersion;
         final String backupScope = pendingExportScope;
         final Set<String> selectedLangs = pendingExportSelectedLangs;
@@ -775,9 +1440,13 @@ public class EnglishPackInstallerPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 File dir = getPacksDir();
+                JSONObject libManifest = loadLibraryManifest();
                 List<PackSpec> specsToExport = new ArrayList<>();
                 Map<String, JSObject> summariesByEntry = new HashMap<>();
+                Map<String, JSONObject> matchedLibPackByEntry = new HashMap<>();
+                Map<String, String> activeShaByEntry = new HashMap<>();
                 long totalDbBytes = 0L;
+                long embeddedBytesPlanned = 0L;
 
                 for (PackSpec spec : ALL_PACK_SPECS) {
                     if (selectedLangs != null && !selectedLangs.contains(spec.lang)) {
@@ -800,12 +1469,32 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     specsToExport.add(spec);
                     summariesByEntry.put(spec.archiveEntry, summary);
                     totalDbBytes += dbFile.length();
+
+                    // Deduplication check: if an identical DB (exact SHA-256) exists locally in APK or imported Companion Library,
+                    // store a lightweight "library-ref" instead of copying megabytes into every backup.
+                    JSONObject libPack = !forceEmbedAll
+                        ? findLibraryPackByInstalledFilename(libManifest, spec.filename)
+                        : null;
+                    if (libPack != null) {
+                        String assetPath = libPack.optString("assetPath", "");
+                        String sourceKind = getLibraryAssetSource(assetPath);
+                        if (sourceKind != null) {
+                            String actualSha = computeFileSha256(dbFile);
+                            activeShaByEntry.put(spec.archiveEntry, actualSha);
+                            String libRawSha = libPack.optString("uncompressedSha256", "");
+                            if (!libRawSha.isEmpty() && libRawSha.equalsIgnoreCase(actualSha)) {
+                                matchedLibPackByEntry.put(spec.archiveEntry, libPack);
+                                continue;
+                            }
+                        }
+                    }
+                    embeddedBytesPlanned += dbFile.length();
                 }
 
                 byte[] stateBytes = stateJson.getBytes(StandardCharsets.UTF_8);
                 String stateSha256 = computeBytesSha256(stateBytes);
 
-                long progressTotal = Math.max(1L, totalDbBytes + stateBytes.length);
+                long progressTotal = Math.max(1L, embeddedBytesPlanned + stateBytes.length);
                 emitProgress("exporting_backup", 0L, progressTotal, "Writing universal offline backup archive...");
 
                 JSONArray packsManifestArr = new JSONArray();
@@ -815,6 +1504,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 long englishDbBytes = 0L;
                 String englishDbSha256 = "";
                 JSONObject legacyEnglishPackObj = null;
+                int embeddedCount = 0;
+                int libraryRefCount = 0;
+                long savedBytesByDedup = 0L;
 
                 long totalWritten = 0L;
                 byte[] buf = new byte[IO_BUFFER_SIZE];
@@ -830,30 +1522,44 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     zos.closeEntry();
                     totalWritten += stateBytes.length;
 
-                    // 2. Stream every selected installed SQLite pack once while hashing on-the-fly
+                    // 2. Write either lightweight library-ref metadata OR stream actual DB bytes if not recoverable from local library
                     for (PackSpec spec : specsToExport) {
                         File dbFile = new File(dir, spec.filename);
                         long dbLen = dbFile.length();
-                        ZipEntry dbEntry = new ZipEntry(spec.archiveEntry);
-                        zos.putNextEntry(dbEntry);
+                        JSONObject matchedLib = matchedLibPackByEntry.get(spec.archiveEntry);
+                        String sha256;
+                        String storageMode;
 
-                        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                        long lastEmitMs = 0L;
-                        try (InputStream in = new BufferedInputStream(new FileInputStream(dbFile), IO_BUFFER_SIZE)) {
-                            int n;
-                            while ((n = in.read(buf)) != -1) {
-                                digest.update(buf, 0, n);
-                                zos.write(buf, 0, n);
-                                totalWritten += n;
-                                long now = System.currentTimeMillis();
-                                if (now - lastEmitMs >= 200 || totalWritten >= progressTotal) {
-                                    lastEmitMs = now;
-                                    emitProgress("exporting_backup", Math.min(totalWritten, progressTotal), progressTotal, "Archiving " + spec.label + "...");
+                        if (matchedLib != null) {
+                            storageMode = "library-ref";
+                            sha256 = activeShaByEntry.get(spec.archiveEntry);
+                            libraryRefCount += 1;
+                            savedBytesByDedup += dbLen;
+                            emitProgress("exporting_backup", Math.min(totalWritten, progressTotal), progressTotal, "Referencing bundled " + spec.label + " (no copy)...");
+                        } else {
+                            storageMode = "embedded";
+                            embeddedCount += 1;
+                            ZipEntry dbEntry = new ZipEntry(spec.archiveEntry);
+                            zos.putNextEntry(dbEntry);
+
+                            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                            long lastEmitMs = 0L;
+                            try (InputStream in = new BufferedInputStream(new FileInputStream(dbFile), IO_BUFFER_SIZE)) {
+                                int n;
+                                while ((n = in.read(buf)) != -1) {
+                                    digest.update(buf, 0, n);
+                                    zos.write(buf, 0, n);
+                                    totalWritten += n;
+                                    long now = System.currentTimeMillis();
+                                    if (now - lastEmitMs >= 200 || totalWritten >= progressTotal) {
+                                        lastEmitMs = now;
+                                        emitProgress("exporting_backup", Math.min(totalWritten, progressTotal), progressTotal, "Archiving " + spec.label + "...");
+                                    }
                                 }
                             }
+                            zos.closeEntry();
+                            sha256 = toHex(digest.digest());
                         }
-                        zos.closeEntry();
-                        String sha256 = toHex(digest.digest());
 
                         JSObject dbSummary = summariesByEntry.get(spec.archiveEntry);
                         JSONObject packObj = new JSONObject();
@@ -862,7 +1568,14 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         packObj.put("packLayer", spec.packLayer);
                         packObj.put("filename", spec.filename);
                         packObj.put("archiveEntry", spec.archiveEntry);
-                        packObj.put("packVersion", dbSummary != null ? dbSummary.optString("pack_version", "") : "");
+                        packObj.put("storageMode", storageMode);
+                        if (matchedLib != null) {
+                            packObj.put("assetPath", matchedLib.optString("assetPath", ""));
+                            packObj.put("compressedSha256", matchedLib.optString("compressedSha256", ""));
+                            packObj.put("packVersion", matchedLib.optString("packVersion", ""));
+                        } else {
+                            packObj.put("packVersion", dbSummary != null ? dbSummary.optString("pack_version", "") : "");
+                        }
                         packObj.put("schemaVersion", dbSummary != null ? dbSummary.optInt("schema_version", 1) : 1);
                         packObj.put("acceptedEntries", dbSummary != null ? dbSummary.optInt("accepted_entries", 0) : 0);
                         packObj.put("distinctHeadwords", dbSummary != null ? dbSummary.optInt("distinct_headwords", 0) : 0);
@@ -878,29 +1591,32 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         }
 
                         if ("en".equals(spec.lang) && "core".equals(spec.packLayer) && dbSummary != null) {
-                            includesEnglishCore = true;
+                            includesEnglishCore = "embedded".equals(storageMode);
                             englishDbBytes = dbLen;
                             englishDbSha256 = sha256;
-                            legacyEnglishPackObj = new JSONObject();
-                            legacyEnglishPackObj.put("packId", spec.packId);
-                            legacyEnglishPackObj.put("packLayer", dbSummary.optString("pack_layer", "core"));
-                            legacyEnglishPackObj.put("datasetVersion", dbSummary.optString("pack_version", ""));
-                            legacyEnglishPackObj.put("schemaVersion", dbSummary.optInt("schema_version", 1));
-                            legacyEnglishPackObj.put("acceptedEntries", dbSummary.optInt("accepted_entries", 0));
-                            legacyEnglishPackObj.put("distinctHeadwords", dbSummary.optInt("distinct_headwords", 0));
-                            legacyEnglishPackObj.put("totalSenses", dbSummary.optInt("total_senses", 0));
-                            legacyEnglishPackObj.put("corePrimarySenses", dbSummary.optInt("core_primary_senses", dbSummary.optInt("accepted_entries", 0)));
-                            legacyEnglishPackObj.put("totalWordForms", dbSummary.optInt("total_word_forms", 0));
-                            legacyEnglishPackObj.put("dbBytes", dbLen);
-                            legacyEnglishPackObj.put("dbSha256", sha256);
+                            if (includesEnglishCore) {
+                                legacyEnglishPackObj = new JSONObject();
+                                legacyEnglishPackObj.put("packId", spec.packId);
+                                legacyEnglishPackObj.put("packLayer", dbSummary.optString("pack_layer", "core"));
+                                legacyEnglishPackObj.put("datasetVersion", dbSummary.optString("pack_version", ""));
+                                legacyEnglishPackObj.put("schemaVersion", dbSummary.optInt("schema_version", 1));
+                                legacyEnglishPackObj.put("acceptedEntries", dbSummary.optInt("accepted_entries", 0));
+                                legacyEnglishPackObj.put("distinctHeadwords", dbSummary.optInt("distinct_headwords", 0));
+                                legacyEnglishPackObj.put("totalSenses", dbSummary.optInt("total_senses", 0));
+                                legacyEnglishPackObj.put("corePrimarySenses", dbSummary.optInt("core_primary_senses", dbSummary.optInt("accepted_entries", 0)));
+                                legacyEnglishPackObj.put("totalWordForms", dbSummary.optInt("total_word_forms", 0));
+                                legacyEnglishPackObj.put("dbBytes", dbLen);
+                                legacyEnglishPackObj.put("dbSha256", sha256);
+                            }
                         }
                     }
 
-                    // 3. Write versioned manifest.json
+                    // 3. Write versioned manifest.json (Format v3)
                     JSONObject manifest = new JSONObject();
                     manifest.put("format", BACKUP_FORMAT);
                     manifest.put("formatVersion", BACKUP_FORMAT_VERSION);
                     manifest.put("appVersion", appVersion);
+                    manifest.put("libraryVersion", libManifest != null ? libManifest.optString("libraryVersion", "") : "");
                     SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
                     isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
                     manifest.put("createdAtIso", isoFmt.format(new Date()));
@@ -918,9 +1634,12 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     manifest.put("bundledStateBytes", stateBytes.length);
                     manifest.put("bundledStateSha256", stateSha256);
                     manifest.put("packsCount", packsManifestArr.length());
+                    manifest.put("embeddedPacksCount", embeddedCount);
+                    manifest.put("libraryRefPacksCount", libraryRefCount);
+                    manifest.put("deduplicatedSavedBytes", savedBytesByDedup);
                     manifest.put("totalUncompressedBytes", totalDbBytes);
+                    manifest.put("totalEmbeddedBytes", embeddedBytesPlanned);
                     manifest.put("packs", packsManifestArr);
-                    // Legacy v1 compatibility fields
                     manifest.put("includesEnglishSqlite", includesEnglishCore);
                     if (includesEnglishCore && legacyEnglishPackObj != null) {
                         manifest.put("englishPack", legacyEnglishPackObj);
@@ -933,14 +1652,18 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     zos.finish();
                 }
 
-                emitProgress("exporting_backup", progressTotal, progressTotal, "Universal offline backup exported.");
+                emitProgress("exporting_backup", progressTotal, progressTotal, "Universal offline backup v3 exported.");
 
                 JSObject res = new JSObject();
                 res.put("exported", true);
                 res.put("formatVersion", BACKUP_FORMAT_VERSION);
                 res.put("backupScope", backupScope);
                 res.put("packsCount", packsManifestArr.length());
+                res.put("embeddedPacksCount", embeddedCount);
+                res.put("libraryRefPacksCount", libraryRefCount);
+                res.put("deduplicatedSavedBytes", savedBytesByDedup);
                 res.put("totalUncompressedBytes", totalDbBytes);
+                res.put("totalEmbeddedBytes", embeddedBytesPlanned);
                 res.put("languageInventory", new JSONArray(exportedLangsOrdered));
                 res.put("packs", packsManifestArr);
                 res.put("includesEnglishSqlite", includesEnglishCore);
@@ -954,6 +1677,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
             } finally {
                 pendingExportStateJson = "";
                 pendingExportSelectedLangs = null;
+                pendingExportForceEmbedAll = false;
                 backupInProgress.set(false);
             }
         });
@@ -1027,7 +1751,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 JSONObject manifest = new JSONObject(manifestStr);
                 int fmtVer = manifest.optInt("formatVersion", 0);
                 if (!BACKUP_FORMAT.equals(manifest.optString("format", ""))
-                        || (fmtVer != BACKUP_FORMAT_VERSION_V1 && fmtVer != BACKUP_FORMAT_VERSION)) {
+                        || (fmtVer != BACKUP_FORMAT_VERSION_V1
+                            && fmtVer != BACKUP_FORMAT_VERSION_V2
+                            && fmtVer != BACKUP_FORMAT_VERSION)) {
                     call.reject("BACKUP_CORRUPTED: Unsupported or invalid Lexica backup format.", "BACKUP_CORRUPTED");
                     return;
                 }
@@ -1036,8 +1762,10 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 JSONArray langInv = new JSONArray();
                 Set<String> seenLangs = new HashSet<>();
                 long totalBytes = 0L;
+                int embeddedCount = 0;
+                int libraryRefCount = 0;
 
-                if (fmtVer == BACKUP_FORMAT_VERSION) {
+                if (fmtVer == BACKUP_FORMAT_VERSION_V2 || fmtVer == BACKUP_FORMAT_VERSION) {
                     JSONArray rawPacks = manifest.optJSONArray("packs");
                     if (rawPacks != null) {
                         for (int i = 0; i < rawPacks.length(); i++) {
@@ -1075,6 +1803,16 @@ public class EnglishPackInstallerPlugin extends Plugin {
                     }
                 }
 
+                for (int i = 0; i < normalizedPacks.length(); i++) {
+                    JSONObject np = normalizedPacks.optJSONObject(i);
+                    if (np == null) continue;
+                    if ("library-ref".equals(np.optString("storageMode", "embedded"))) {
+                        libraryRefCount += 1;
+                    } else {
+                        embeddedCount += 1;
+                    }
+                }
+
                 JSObject res = new JSObject();
                 res.put("format", manifest.optString("format", BACKUP_FORMAT));
                 res.put("formatVersion", fmtVer);
@@ -1085,6 +1823,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 res.put("languageInventory", langInv);
                 res.put("packs", normalizedPacks);
                 res.put("packsCount", normalizedPacks.length());
+                res.put("embeddedPacksCount", embeddedCount);
+                res.put("libraryRefPacksCount", libraryRefCount);
+                res.put("deduplicatedSavedBytes", manifest.optLong("deduplicatedSavedBytes", 0L));
                 res.put("totalUncompressedBytes", totalBytes);
                 res.put("uri", sourceUri.toString());
                 call.resolve(res);
@@ -1275,7 +2016,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 JSONObject manifest = new JSONObject(manifestStr);
                 int fmtVer = manifest.optInt("formatVersion", 0);
                 if (!BACKUP_FORMAT.equals(manifest.optString("format", ""))
-                        || (fmtVer != BACKUP_FORMAT_VERSION_V1 && fmtVer != BACKUP_FORMAT_VERSION)) {
+                        || (fmtVer != BACKUP_FORMAT_VERSION_V1
+                            && fmtVer != BACKUP_FORMAT_VERSION_V2
+                            && fmtVer != BACKUP_FORMAT_VERSION)) {
                     call.reject("BACKUP_CORRUPTED: Unsupported or invalid Lexica backup format.", "BACKUP_CORRUPTED");
                     return;
                 }
@@ -1293,9 +2036,9 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 String bundledStateJson = new String(bundledStateBytes, StandardCharsets.UTF_8);
                 new JSONObject(bundledStateJson);
 
-                // Normalize v1 or v2 pack descriptors
+                // Normalize v1, v2, or v3 pack descriptors
                 List<JSONObject> declaredPacks = new ArrayList<>();
-                if (fmtVer == BACKUP_FORMAT_VERSION) {
+                if (fmtVer == BACKUP_FORMAT_VERSION_V2 || fmtVer == BACKUP_FORMAT_VERSION) {
                     JSONArray rawPacks = manifest.optJSONArray("packs");
                     if (rawPacks != null) {
                         for (int i = 0; i < rawPacks.length(); i++) {
@@ -1321,6 +2064,8 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 }
 
                 List<VerifiedPackToRestore> verifiedPacks = new ArrayList<>();
+                JSONArray missingLibraryPacksArr = new JSONArray();
+                JSONObject localLibManifest = loadLibraryManifest();
                 int existingConflictCount = 0;
                 int duplicateMatchCount = 0;
                 List<String> conflictLabels = new ArrayList<>();
@@ -1341,14 +2086,52 @@ public class EnglishPackInstallerPlugin extends Plugin {
                         continue;
                     }
 
+                    String storageMode = pObj.optString("storageMode", "embedded");
+                    long expectedBytes = pObj.optLong("uncompressedBytes", -1L);
+                    String expectedSha = headerOrEmpty(pObj.optString("sha256", ""));
                     ExtractedEntryInfo extracted = extractedMap.get(spec.archiveEntry);
+
+                    if ("library-ref".equals(storageMode) && extracted == null) {
+                        String assetPath = pObj.optString("assetPath", "");
+                        if (assetPath.isEmpty()) {
+                            JSONObject libRec = findLibraryPackByInstalledFilename(localLibManifest, spec.filename);
+                            if (libRec != null) assetPath = libRec.optString("assetPath", "");
+                        }
+                        String sourceKind = getLibraryAssetSource(assetPath);
+                        if (sourceKind == null) {
+                            // Never mark installed if the referenced bundled/companion asset isn't available locally!
+                            JSONObject miss = new JSONObject();
+                            miss.put("lang", spec.lang);
+                            miss.put("packLayer", spec.packLayer);
+                            miss.put("label", spec.label);
+                            miss.put("assetPath", assetPath);
+                            miss.put("packVersion", pObj.optString("packVersion", ""));
+                            missingLibraryPacksArr.put(miss);
+                            continue;
+                        }
+                        long avail = getAvailableStorageBytes(dir);
+                        if (expectedBytes > 0L && avail < expectedBytes + STORAGE_SAFETY_MARGIN_BYTES) {
+                            call.reject("INSUFFICIENT_STORAGE: Not enough space to extract " + spec.label + " from offline library.", "INSUFFICIENT_STORAGE");
+                            return;
+                        }
+                        File stagedFile = new File(stageDir, spec.filename);
+                        String expectedCompSha = pObj.optString("compressedSha256", "");
+                        long extractedLen = streamDecompressLibraryAsset(
+                            assetPath,
+                            sourceKind,
+                            expectedCompSha,
+                            expectedBytes,
+                            expectedSha,
+                            stagedFile,
+                            spec.label
+                        );
+                        extracted = new ExtractedEntryInfo(stagedFile, extractedLen, expectedSha);
+                    }
+
                     if (extracted == null || !extracted.stagedFile.exists()) {
                         call.reject("BACKUP_CORRUPTED: Archive is missing declared database " + spec.label + ".", "BACKUP_CORRUPTED");
                         return;
                     }
-
-                    long expectedBytes = pObj.optLong("uncompressedBytes", -1L);
-                    String expectedSha = headerOrEmpty(pObj.optString("sha256", ""));
                     if (!SHA256_HEX_PATTERN.matcher(expectedSha).matches()
                             || expectedBytes != extracted.bytes
                             || !expectedSha.equalsIgnoreCase(extracted.sha256)) {
@@ -1489,6 +2272,7 @@ public class EnglishPackInstallerPlugin extends Plugin {
                 res.put("restoredPacks", restoredPacksArr);
                 res.put("restoredLanguages", new JSONArray(restoredLangsOrdered));
                 res.put("restoredPacksCount", verifiedPacks.size());
+                res.put("missingLibraryPacks", missingLibraryPacksArr);
                 res.put("bundledStateJson", bundledStateJson);
                 res.put("uri", sourceUri.toString());
                 if (restoredEnglishCore && englishCorePack != null) {

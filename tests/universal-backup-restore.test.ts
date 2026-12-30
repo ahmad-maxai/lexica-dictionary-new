@@ -424,7 +424,7 @@ async function main() {
         backupScope: 'full',
       });
       assert.strictEqual(manifest.format, LEXICA_BACKUP_FORMAT);
-      assert.strictEqual(manifest.formatVersion, LEXICA_BACKUP_FORMAT_VERSION);
+      assert.strictEqual(manifest.formatVersion, 2);
       assert.strictEqual(manifest.packsCount, 14);
       assert.strictEqual(manifest.includesEnglishSqlite, true);
       for (const lang of ALL_BACKUP_LANGUAGES) {
@@ -660,21 +660,21 @@ with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dst, "w") as zout:
       assert.strictEqual(dictionaryDb.getLanguagePackStats().fr.isInstalled, false);
     });
 
-    await runTest('Web v2 envelope export/verify/inspect round-trip works offline', async () => {
+    await runTest('Web v3 envelope export/verify/inspect round-trip works offline', async () => {
       const { serialized, envelope } = await createWebBackupEnvelope({
         selectedLanguages: ['en', 'zh'],
         backupScope: 'selective',
       });
-      assert.strictEqual(envelope.formatVersion, 2);
+      assert.strictEqual(envelope.formatVersion, 3);
       assert.deepStrictEqual(envelope.languageInventory?.sort(), ['en', 'zh']);
 
       const webFile = new File([serialized], 'test.lexicabackup.json', { type: 'application/json' });
       const inspected = await inspectOfflineBackup({ webFile });
-      assert.strictEqual(inspected.formatVersion, 2);
+      assert.strictEqual(inspected.formatVersion, 3);
       assert.deepStrictEqual(inspected.languageInventory.sort(), ['en', 'zh']);
 
       const restored = await parseAndVerifyWebBackupEnvelope(serialized, { replaceExisting: true });
-      assert.strictEqual(restored.formatVersion, 2);
+      assert.strictEqual(restored.formatVersion, 3);
       assert.deepStrictEqual(restored.restoredLanguages.sort(), ['en', 'zh']);
     });
 
@@ -783,12 +783,13 @@ with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(dst, "w") as zout:
       assert.strictEqual(prefs.installedPacks.fr?.installed, false);
     });
 
-    await runTest('Static verification of EnglishPackInstallerPlugin.java Universal Backup v2', () => {
+    await runTest('Static verification of EnglishPackInstallerPlugin.java Universal Backup v3 (with v2 compat)', () => {
       const javaSrc = fs.readFileSync(
         'android/app/src/main/java/com/lexica/dictionary/EnglishPackInstallerPlugin.java',
         'utf8'
       );
-      assert.ok(javaSrc.includes('BACKUP_FORMAT_VERSION = 2'));
+      assert.ok(javaSrc.includes('BACKUP_FORMAT_VERSION = 3'));
+      assert.ok(javaSrc.includes('BACKUP_FORMAT_VERSION_V2 = 2'));
       assert.ok(javaSrc.includes('ALL_PACK_SPECS'));
       assert.ok(javaSrc.includes('public void inspectBackup(PluginCall call)'));
       assert.ok(javaSrc.includes('Deflater.BEST_SPEED'));

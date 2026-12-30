@@ -6,6 +6,7 @@ import {
   englishPackService,
   EnglishPackInstallError,
   type BackupPackDescriptor,
+  type MissingLibraryPackDescriptor,
 } from './englishPackService';
 import { hausaPackService } from './hausaPackService';
 import { yorubaPackService } from './yorubaPackService';
@@ -15,7 +16,7 @@ import { frenchPackService } from './frenchPackService';
 import { chinesePackService } from './chinesePackService';
 
 export const LEXICA_BACKUP_FORMAT = 'lexica-offline-backup';
-export const LEXICA_BACKUP_FORMAT_VERSION = 2;
+export const LEXICA_BACKUP_FORMAT_VERSION = 3;
 export const LEXICA_BACKUP_STATE_VERSION = 2;
 export const LEXICA_APP_VERSION = '1.2.0';
 export const ALL_BACKUP_LANGUAGES: LanguageCode[] = ['en', 'ha', 'yo', 'ff', 'ar', 'fr', 'zh'];
@@ -62,7 +63,7 @@ export interface LexicaBundledBackupState {
 
 export interface UniversalBackupManifest {
   format: typeof LEXICA_BACKUP_FORMAT;
-  formatVersion: 1 | 2;
+  formatVersion: 1 | 2 | 3;
   appVersion: string;
   createdAtIso: string;
   backupScope: 'full' | 'selective' | 'legacy-v1';
@@ -71,6 +72,10 @@ export interface UniversalBackupManifest {
   bundledStateBytes: number;
   bundledStateSha256: string;
   packsCount: number;
+  embeddedPacksCount?: number;
+  libraryRefPacksCount?: number;
+  deduplicatedSavedBytes?: number;
+  totalEmbeddedBytes?: number;
   totalUncompressedBytes: number;
   packs: BackupPackDescriptor[];
   includesEnglishSqlite: boolean;
@@ -78,7 +83,7 @@ export interface UniversalBackupManifest {
 
 export interface WebBackupEnvelope {
   format: typeof LEXICA_BACKUP_FORMAT;
-  formatVersion: 1 | 2;
+  formatVersion: 1 | 2 | 3;
   appVersion?: string;
   createdAtIso: string;
   backupScope?: 'full' | 'selective';
@@ -95,6 +100,10 @@ export interface BackupExportSummary {
   formatVersion: number;
   backupScope: 'full' | 'selective';
   packsCount: number;
+  embeddedPacksCount: number;
+  libraryRefPacksCount: number;
+  deduplicatedSavedBytes: number;
+  totalEmbeddedBytes: number;
   totalUncompressedBytes: number;
   languageInventory: LanguageCode[];
   packs: BackupPackDescriptor[];
@@ -114,6 +123,9 @@ export interface BackupInspectSummary {
   languageInventory: LanguageCode[];
   packs: BackupPackDescriptor[];
   packsCount: number;
+  embeddedPacksCount: number;
+  libraryRefPacksCount: number;
+  deduplicatedSavedBytes: number;
   totalUncompressedBytes: number;
   includesEnglishSqlite: boolean;
   uri?: string;
@@ -126,6 +138,7 @@ export interface BackupRestoreSummary {
   restoredPackCount: number;
   restoredLanguages: LanguageCode[];
   restoredSqlitePacksCount: number;
+  missingLibraryPacks: MissingLibraryPackDescriptor[];
   restoredSavedWordsCount: number;
   restoredCollectionsCount: number;
   englishDatasetVersion: string;
@@ -432,7 +445,7 @@ export async function parseAndVerifyWebBackupEnvelope(
   if (
     !parsed ||
     parsed.format !== LEXICA_BACKUP_FORMAT ||
-    (parsed.formatVersion !== 1 && parsed.formatVersion !== 2) ||
+    (parsed.formatVersion !== 1 && parsed.formatVersion !== 2 && parsed.formatVersion !== 3) ||
     !parsed.bundledState ||
     typeof parsed.bundledStateSha256 !== 'string'
   ) {
@@ -487,6 +500,7 @@ export async function parseAndVerifyWebBackupEnvelope(
     restoredPackCount: applied.restoredPackCount,
     restoredLanguages,
     restoredSqlitePacksCount: 0,
+    missingLibraryPacks: [],
     restoredSavedWordsCount: applied.restoredSavedWordsCount,
     restoredCollectionsCount: applied.restoredCollectionsCount,
     englishDatasetVersion: '',
@@ -499,6 +513,9 @@ export async function inspectOfflineBackup(options?: {
 }): Promise<BackupInspectSummary> {
   if (englishPackService.isNativeAndroid()) {
     const nativeRes = await englishPackService.inspectBackupNative();
+    const packs = Array.isArray(nativeRes.packs) ? nativeRes.packs : [];
+    const inferredLibRefs = packs.filter((p) => p.storageMode === 'library-ref').length;
+    const inferredEmbedded = packs.length - inferredLibRefs;
     return {
       mode: 'android-saf',
       formatVersion: Number(nativeRes.formatVersion || 1),
@@ -506,8 +523,11 @@ export async function inspectOfflineBackup(options?: {
       createdAtIso: nativeRes.createdAtIso || '',
       backupScope: nativeRes.backupScope || 'full',
       languageInventory: (nativeRes.languageInventory || []) as LanguageCode[],
-      packs: Array.isArray(nativeRes.packs) ? nativeRes.packs : [],
-      packsCount: Number(nativeRes.packsCount || 0),
+      packs,
+      packsCount: Number(nativeRes.packsCount || packs.length),
+      embeddedPacksCount: Number(nativeRes.embeddedPacksCount ?? inferredEmbedded),
+      libraryRefPacksCount: Number(nativeRes.libraryRefPacksCount ?? inferredLibRefs),
+      deduplicatedSavedBytes: Number(nativeRes.deduplicatedSavedBytes || 0),
       totalUncompressedBytes: Number(nativeRes.totalUncompressedBytes || 0),
       includesEnglishSqlite: Boolean(nativeRes.includesEnglishSqlite),
       uri: nativeRes.uri,
@@ -522,7 +542,11 @@ export async function inspectOfflineBackup(options?: {
   }
   const text = await options.webFile.text();
   const parsed = JSON.parse(text) as Partial<WebBackupEnvelope>;
-  if (!parsed || parsed.format !== LEXICA_BACKUP_FORMAT || (parsed.formatVersion !== 1 && parsed.formatVersion !== 2)) {
+  if (
+    !parsed ||
+    parsed.format !== LEXICA_BACKUP_FORMAT ||
+    (parsed.formatVersion !== 1 && parsed.formatVersion !== 2 && parsed.formatVersion !== 3)
+  ) {
     throw new EnglishPackInstallError(
       'BACKUP_CORRUPTED',
       'BACKUP_CORRUPTED: Unsupported or invalid Lexica backup file.'
@@ -539,6 +563,9 @@ export async function inspectOfflineBackup(options?: {
     languageInventory: langInv,
     packs: [],
     packsCount: 0,
+    embeddedPacksCount: 0,
+    libraryRefPacksCount: 0,
+    deduplicatedSavedBytes: 0,
     totalUncompressedBytes: 0,
     includesEnglishSqlite: Boolean(parsed.includesEnglishSqlite),
   };
@@ -549,9 +576,11 @@ export async function exportOfflineBackup(options?: {
   includeExtended?: boolean;
   selectedLanguages?: LanguageCode[];
   backupScope?: 'full' | 'selective';
+  forceEmbedAll?: boolean;
 }): Promise<BackupExportSummary> {
   const includeEnglishPack = options?.includeEnglishPack !== false;
   const includeExtended = options?.includeExtended !== false;
+  const forceEmbedAll = Boolean(options?.forceEmbedAll);
   const selectedLanguages = options?.selectedLanguages;
   const scope: 'full' | 'selective' =
     options?.backupScope ||
@@ -571,17 +600,29 @@ export async function exportOfflineBackup(options?: {
       includeExtended,
       selectedLanguages: scope === 'selective' ? selectedLanguages : undefined,
       backupScope: scope,
+      forceEmbedAll,
       appVersion: LEXICA_APP_VERSION,
       suggestedFileName,
     });
+    const packs = Array.isArray(nativeRes.packs) ? nativeRes.packs : [];
+    const totalCount = Number(nativeRes.packsCount || packs.length || (nativeRes.includesEnglishSqlite ? 1 : 0));
+    const libRefCount = Number(
+      nativeRes.libraryRefPacksCount ?? packs.filter((p) => p.storageMode === 'library-ref').length
+    );
+    const embeddedCount = Number(nativeRes.embeddedPacksCount ?? Math.max(0, totalCount - libRefCount));
+    const totalRaw = Number(nativeRes.totalUncompressedBytes || nativeRes.englishDbBytes || 0);
     return {
       mode: 'android-saf',
       formatVersion: Number(nativeRes.formatVersion || LEXICA_BACKUP_FORMAT_VERSION),
-      backupScope: (nativeRes.backupScope === 'selective' ? 'selective' : scope),
-      packsCount: Number(nativeRes.packsCount || (nativeRes.includesEnglishSqlite ? 1 : 0)),
-      totalUncompressedBytes: Number(nativeRes.totalUncompressedBytes || nativeRes.englishDbBytes || 0),
-      languageInventory: ((nativeRes.languageInventory || (nativeRes.includesEnglishSqlite ? ['en'] : [])) as LanguageCode[]),
-      packs: Array.isArray(nativeRes.packs) ? nativeRes.packs : [],
+      backupScope: nativeRes.backupScope === 'selective' ? 'selective' : scope,
+      packsCount: totalCount,
+      embeddedPacksCount: embeddedCount,
+      libraryRefPacksCount: libRefCount,
+      deduplicatedSavedBytes: Number(nativeRes.deduplicatedSavedBytes || 0),
+      totalEmbeddedBytes: Number(nativeRes.totalEmbeddedBytes ?? totalRaw),
+      totalUncompressedBytes: totalRaw,
+      languageInventory: (nativeRes.languageInventory || (nativeRes.includesEnglishSqlite ? ['en'] : [])) as LanguageCode[],
+      packs,
       includesEnglishSqlite: Boolean(nativeRes.includesEnglishSqlite),
       englishDbBytes: Number(nativeRes.englishDbBytes || 0),
       englishDbSha256: nativeRes.englishDbSha256 || '',
@@ -612,6 +653,10 @@ export async function exportOfflineBackup(options?: {
     formatVersion: LEXICA_BACKUP_FORMAT_VERSION,
     backupScope: scope,
     packsCount: 0,
+    embeddedPacksCount: 0,
+    libraryRefPacksCount: 0,
+    deduplicatedSavedBytes: 0,
+    totalEmbeddedBytes: 0,
     totalUncompressedBytes: 0,
     languageInventory: envelope.languageInventory || [],
     packs: [],
@@ -653,6 +698,9 @@ export async function importOfflineBackup(options?: {
       restoredSqlitePacksCount: Number(
         nativeRes.restoredPacksCount ?? (nativeRes.includesEnglishSqlite ? 1 : 0)
       ),
+      missingLibraryPacks: Array.isArray(nativeRes.missingLibraryPacks)
+        ? nativeRes.missingLibraryPacks
+        : [],
       restoredSavedWordsCount: applied.restoredSavedWordsCount,
       restoredCollectionsCount: applied.restoredCollectionsCount,
       englishDatasetVersion:

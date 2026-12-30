@@ -25,6 +25,8 @@ import { SavedScreen } from './components/SavedScreen';
 import { LanguageLibraryScreen } from './components/LanguageLibraryScreen';
 import { WordDetailModal } from './components/WordDetailModal';
 import { SettingsModal } from './components/SettingsModal';
+import { FirstLaunchLibraryModal } from './components/FirstLaunchLibraryModal';
+import { offlineLibraryService } from './services/offlineLibraryService';
 
 export default function App() {
   const [preferences, setPreferences] = useState(() => StorageService.getPreferences());
@@ -41,6 +43,7 @@ export default function App() {
   const [frenchPackVersionTick, setFrenchPackVersionTick] = useState(0);
   const [fulfuldePackVersionTick, setFulfuldePackVersionTick] = useState(0);
   const [chinesePackVersionTick, setChinesePackVersionTick] = useState(0);
+  const [isFirstLaunchLibraryOpen, setIsFirstLaunchLibraryOpen] = useState(false);
 
   useEffect(() => {
     const unsubEn = englishPackService.subscribeStatus(() => {
@@ -71,6 +74,15 @@ export default function App() {
     void frenchPackService.refreshStatus();
     void fulfuldePackService.refreshStatus();
     void chinesePackService.refreshStatus();
+    void offlineLibraryService.refreshStatus().then(() => {
+      if (
+        englishPackService.isNativeAndroid() &&
+        !offlineLibraryService.hasDismissedFirstLaunchWizard() &&
+        !offlineLibraryService.hasAnyInstalledSqlitePack()
+      ) {
+        setIsFirstLaunchLibraryOpen(true);
+      }
+    });
     return () => {
       unsubEn();
       unsubHa();
@@ -440,6 +452,14 @@ export default function App() {
         showPhonetics={preferences.showPhonetics}
         onTogglePhonetics={handleTogglePhonetics}
         onResetOnboarding={handleResetOnboarding}
+      />
+
+      {/* First-Launch Selective Offline Dictionary Library Wizard */}
+      <FirstLaunchLibraryModal
+        isOpen={isFirstLaunchLibraryOpen}
+        isFirstLaunch={true}
+        onClose={() => setIsFirstLaunchLibraryOpen(false)}
+        onCompleted={() => handlePreferencesUpdated()}
       />
     </div>
   );

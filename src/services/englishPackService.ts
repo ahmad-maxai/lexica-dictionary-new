@@ -61,12 +61,18 @@ export interface DeviceMemoryMetrics {
   lowMemory: boolean;
 }
 
+export type BackupStorageMode = 'embedded' | 'library-ref';
+
 export interface BackupPackDescriptor {
   lang: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
   packId: string;
   packLayer: 'core' | 'extended';
   filename: string;
   archiveEntry: string;
+  storageMode?: BackupStorageMode;
+  libraryAssetPath?: string;
+  compressedSha256?: string;
+  compressedSizeBytes?: number;
   packVersion: string;
   schemaVersion: number;
   acceptedEntries: number;
@@ -78,12 +84,147 @@ export interface BackupPackDescriptor {
   sha256: string;
 }
 
+export interface MissingLibraryPackDescriptor {
+  lang: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
+  packLayer: 'core' | 'extended';
+  packId: string;
+  filename: string;
+  libraryAssetPath?: string;
+  reason: string;
+}
+
+export type OfflineLibraryLocalSource = 'bundled-apk' | 'companion-imported' | 'download-required';
+
+export interface OfflineLibraryPack {
+  packId: string;
+  language: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
+  layer: 'core' | 'extended';
+  format: string;
+  schemaVersion: number;
+  packVersion: string;
+  datasetVersion: string;
+  filename: string;
+  installedFilename: string;
+  assetPath: string;
+  releaseTag: string;
+  downloadUrl: string;
+  compressedSizeBytes: number;
+  compressedSha256: string;
+  uncompressedSizeBytes: number;
+  uncompressedSha256: string;
+  sqliteQuickCheck: string;
+  tableCount: number;
+  acceptedEntries: number;
+  distinctHeadwords: number;
+  totalSenses: number;
+  totalWordForms: number;
+  conflictCount?: number;
+  bundledInCompactApk: boolean;
+  availableInCompanionArchive: boolean;
+  requiredFreeBytes: number;
+  localSource?: OfflineLibraryLocalSource;
+  locallyAvailable?: boolean;
+  installed?: boolean;
+  installedBytes?: number;
+}
+
+export interface OfflineLibraryLanguage {
+  code: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
+  dirName: string;
+  name: string;
+  nativeName: string;
+  dir: 'ltr' | 'rtl';
+  schemaVersion: number;
+  compactApkIncluded: boolean;
+  attribution: {
+    sourceName: string;
+    license: string;
+    sourceUrl: string;
+  };
+  core: OfflineLibraryPack | null;
+  extended: OfflineLibraryPack | null;
+}
+
+export interface OfflineLibraryUnavailablePack {
+  language: 'en' | 'ha' | 'yo' | 'ff' | 'ar' | 'fr' | 'zh';
+  layer: 'core' | 'extended';
+  packId: string;
+  reason: string;
+}
+
+export interface OfflineLibraryDistributionStrategy {
+  recommended: string;
+  compactApkLanguages: string[];
+  companionArchiveFilename: string;
+  companionArchiveReleaseTag: string;
+  companionArchiveUrl: string;
+}
+
+export interface OfflineLibraryTotals {
+  languagesCount: number;
+  totalAvailablePacks: number;
+  totalCompressedBytes: number;
+  totalUncompressedBytes: number;
+  compactApkPacks: number;
+  compactApkCompressedBytes: number;
+  compactApkUncompressedBytes: number;
+}
+
+export interface OfflineLibraryStatus {
+  manifestLoaded: boolean;
+  libraryVersion: string;
+  hasCompanionLibrary: boolean;
+  bundledPacksCount: number;
+  companionPacksCount: number;
+  totalInstalledBytes: number;
+  totalLocalCompressedBytes: number;
+  availableStorageBytes: number;
+  languages: OfflineLibraryLanguage[];
+  distributionStrategy?: OfflineLibraryDistributionStrategy;
+  totals?: OfflineLibraryTotals;
+  unavailablePacks?: OfflineLibraryUnavailablePack[];
+}
+
+export interface LibraryImportResult {
+  imported: boolean;
+  libraryVersion: string;
+  importedPacksCount: number;
+}
+
+export interface LibraryExtractResult extends Omit<Partial<EnglishPackStatus>, 'packLayer'> {
+  installed: boolean;
+  lang: string;
+  packLayer: 'core' | 'extended';
+  localSource: OfflineLibraryLocalSource;
+}
+
+export interface LibraryBatchExtractResult {
+  installedCount: number;
+  failedCount: number;
+  installed: Array<{
+    lang: string;
+    packLayer: 'core' | 'extended';
+    installedBytes: number;
+    localSource: OfflineLibraryLocalSource;
+  }>;
+  errors: Array<{
+    lang: string;
+    packLayer: 'core' | 'extended';
+    error: string;
+  }>;
+  cancelled: boolean;
+}
+
 export interface NativeBackupExportResult {
   exported: boolean;
   formatVersion?: number;
   backupScope?: 'full' | 'selective';
   packsCount?: number;
+  embeddedPacksCount?: number;
+  libraryRefPacksCount?: number;
+  deduplicatedSavedBytes?: number;
   totalUncompressedBytes?: number;
+  totalEmbeddedBytes?: number;
   languageInventory?: string[];
   packs?: BackupPackDescriptor[];
   includesEnglishSqlite: boolean;
@@ -103,6 +244,9 @@ export interface NativeBackupInspectResult {
   languageInventory: string[];
   packs: BackupPackDescriptor[];
   packsCount: number;
+  embeddedPacksCount?: number;
+  libraryRefPacksCount?: number;
+  deduplicatedSavedBytes?: number;
   totalUncompressedBytes: number;
   uri?: string;
 }
@@ -114,6 +258,7 @@ export interface NativeBackupImportResult extends Partial<EnglishPackStatus> {
   restoredPacks?: Partial<BackupPackDescriptor>[];
   restoredLanguages?: string[];
   restoredPacksCount?: number;
+  missingLibraryPacks?: MissingLibraryPackDescriptor[];
   bundledStateJson: string;
   uri?: string;
 }
@@ -134,12 +279,22 @@ export interface EnglishPackInstallerNative {
   removePack(): Promise<{ removed: boolean; availableBytes: number }>;
   verifyInstalledPack(): Promise<Partial<EnglishPackStatus>>;
   getMemoryMetrics(): Promise<DeviceMemoryMetrics>;
+  getOfflineLibraryStatus?(): Promise<OfflineLibraryStatus>;
+  importLibraryArchive?(): Promise<LibraryImportResult>;
+  extractLibraryPack?(options: {
+    lang: string;
+    packLayer: 'core' | 'extended';
+  }): Promise<LibraryExtractResult>;
+  extractLibraryPacks?(options: {
+    packs: Array<{ lang: string; packLayer: 'core' | 'extended' }>;
+  }): Promise<LibraryBatchExtractResult>;
   exportBackup?(options: {
     bundledStateJson: string;
     includeEnglishPack?: boolean;
     includeExtended?: boolean;
     selectedLanguages?: string[];
     backupScope?: 'full' | 'selective';
+    forceEmbedAll?: boolean;
     appVersion?: string;
     suggestedFileName?: string;
   }): Promise<NativeBackupExportResult>;
@@ -600,6 +755,7 @@ class EnglishPackService {
     includeExtended?: boolean;
     selectedLanguages?: string[];
     backupScope?: 'full' | 'selective';
+    forceEmbedAll?: boolean;
     appVersion?: string;
     suggestedFileName: string;
   }): Promise<NativeBackupExportResult> {
@@ -609,6 +765,64 @@ class EnglishPackService {
     await this.attachNativeProgressListener();
     try {
       return await this.nativeBridge.exportBackup(options);
+    } catch (err) {
+      throw this.normalizeNativeError(err);
+    }
+  }
+
+  public async getOfflineLibraryStatusNative(): Promise<OfflineLibraryStatus> {
+    if (!this.isNativeAndroid() || !this.nativeBridge.getOfflineLibraryStatus) {
+      throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Offline library status requires native Android.');
+    }
+    try {
+      return await this.nativeBridge.getOfflineLibraryStatus();
+    } catch (err) {
+      throw this.normalizeNativeError(err);
+    }
+  }
+
+  public async importLibraryArchiveNative(): Promise<LibraryImportResult> {
+    if (!this.isNativeAndroid() || !this.nativeBridge.importLibraryArchive) {
+      throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Companion library archive import requires native Android.');
+    }
+    await this.attachNativeProgressListener();
+    try {
+      return await this.nativeBridge.importLibraryArchive();
+    } catch (err) {
+      throw this.normalizeNativeError(err);
+    }
+  }
+
+  public async extractLibraryPackNative(options: {
+    lang: string;
+    packLayer: 'core' | 'extended';
+  }): Promise<LibraryExtractResult> {
+    if (!this.isNativeAndroid() || !this.nativeBridge.extractLibraryPack) {
+      throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Offline library extraction requires native Android.');
+    }
+    await this.attachNativeProgressListener();
+    if (this.beforeMutateDbHook) {
+      await this.beforeMutateDbHook();
+    }
+    try {
+      return await this.nativeBridge.extractLibraryPack(options);
+    } catch (err) {
+      throw this.normalizeNativeError(err);
+    }
+  }
+
+  public async extractLibraryPacksNative(options: {
+    packs: Array<{ lang: string; packLayer: 'core' | 'extended' }>;
+  }): Promise<LibraryBatchExtractResult> {
+    if (!this.isNativeAndroid() || !this.nativeBridge.extractLibraryPacks) {
+      throw new EnglishPackInstallError('UNSUPPORTED_PLATFORM', 'Offline library batch extraction requires native Android.');
+    }
+    await this.attachNativeProgressListener();
+    if (this.beforeMutateDbHook) {
+      await this.beforeMutateDbHook();
+    }
+    try {
+      return await this.nativeBridge.extractLibraryPacks(options);
     } catch (err) {
       throw this.normalizeNativeError(err);
     }

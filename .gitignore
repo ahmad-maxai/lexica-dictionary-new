@@ -21,3 +21,10 @@ lexica_fulfulde_core.db
 lexica_fulfulde_extended.db
 lexica_chinese_core.db
 lexica_chinese_extended.db
+android/app/src/main/assets/dictionary-library/
+dictionary-library/yoruba/*.db.gz
+dictionary-library/fulfulde/*.db.gz
+dictionary-library/arabic/*.db.gz
+dictionary-library/french/*.db.gz
+dictionary-library/chinese/*.db.gz
+

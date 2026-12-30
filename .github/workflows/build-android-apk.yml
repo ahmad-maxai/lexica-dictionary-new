@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      library_profile:
+        description: 'Offline dictionary library profile bundled inside APK (compact or full)'
+        required: false
+        default: 'compact'
+        type: choice
+        options:
+          - compact
+          - full
 
 permissions:
   contents: read
@@ -30,6 +39,24 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Stage Offline Dictionary Library Assets
+        env:
+          LIBRARY_PROFILE: ${{ github.event.inputs.library_profile || 'compact' }}
+        run: |
+          if [ "$LIBRARY_PROFILE" = "full" ]; then
+            mkdir -p /tmp/lexica_ci_packs
+            curl -fSL "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-fr-core-v0.7.0/lexica_french_core.db.gz" -o /tmp/lexica_ci_packs/lexica_french_core.db.gz
+            curl -fSL "https://github.com/ahmad-maxai/lexica-dictionary-new/releases/download/prototype-fr-extended-v0.7.0/lexica_french_extended.db.gz" -o /tmp/lexica_ci_packs/lexica_french_extended.db.gz
+            python3 scripts/build_dictionary_library.py --extra-dir /tmp/lexica_ci_packs --stage-android full --stage-only
+          else
+            python3 scripts/build_dictionary_library.py --stage-android compact --stage-only
+          fi
 
       - name: Install Node Dependencies
         run: npm ci || npm install

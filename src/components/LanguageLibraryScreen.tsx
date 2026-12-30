@@ -11,10 +11,12 @@ import {
 } from '../services/backupService';
 import { LANGUAGE_LIST } from '../data/languages';
 import { dictionaryDb } from '../services/dictionaryDatabase';
+import { offlineLibraryService } from '../services/offlineLibraryService';
 import { ENGLISH_PACK_MANIFEST, isEnglishSqliteIntegrationEnabled } from '../config/englishDictionaryConfig';
 import {
   englishPackService,
   type EnglishPackStatus,
+  type OfflineLibraryStatus,
   type PackInstallProgress,
 } from '../services/englishPackService';
 import {
@@ -60,6 +62,7 @@ import {
   type ChineseInstalledStats,
 } from '../services/chineseSqliteRepository';
 import { HausaAttributionAndReviewModal } from './HausaAttributionAndReviewModal';
+import { FirstLaunchLibraryModal } from './FirstLaunchLibraryModal';
 import {
   getUiCopy,
   getContentCopy,
@@ -83,6 +86,7 @@ import {
   Upload,
   Download,
   Scale,
+  PackageOpen,
 } from 'lucide-react';
 
 interface LanguageLibraryScreenProps {
@@ -202,8 +206,16 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
   const [backupScope, setBackupScope] = useState<'full' | 'selective'>('full');
   const [backupSelectedLangs, setBackupSelectedLangs] = useState<LanguageCode[]>([...ALL_BACKUP_LANGUAGES]);
   const [backupIncludeExtended, setBackupIncludeExtended] = useState(true);
+  const [backupForceEmbedAll, setBackupForceEmbedAll] = useState(false);
   const [inspectedBackup, setInspectedBackup] = useState<BackupInspectSummary | null>(null);
   const [restoreSelectedLangs, setRestoreSelectedLangs] = useState<LanguageCode[]>([]);
+  const [offlineLibraryStatus, setOfflineLibraryStatus] = useState<OfflineLibraryStatus>(() =>
+    offlineLibraryService.getCachedStatus()
+  );
+  const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
+  const [isImportingCompanion, setIsImportingCompanion] = useState(false);
+  const [libraryActionMsg, setLibraryActionMsg] = useState<string | null>(null);
+  const [libraryActionErr, setLibraryActionErr] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const inspectFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -222,6 +234,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     const unsubProgressFf = fulfuldePackService.subscribeProgress(setFulfuldeProgress);
     const unsubStatusZh = chinesePackService.subscribeStatus(setChineseStatus);
     const unsubProgressZh = chinesePackService.subscribeProgress(setChineseProgress);
+    const unsubOfflineLib = offlineLibraryService.subscribeStatus(setOfflineLibraryStatus);
     void englishPackService.refreshStatus();
     void hausaPackService.refreshStatus();
     void yorubaPackService.refreshStatus();
@@ -229,6 +242,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     void frenchPackService.refreshStatus();
     void fulfuldePackService.refreshStatus();
     void chinesePackService.refreshStatus();
+    void offlineLibraryService.refreshStatus();
     return () => {
       unsubStatusEn();
       unsubProgressEn();
@@ -244,6 +258,7 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
       unsubProgressFf();
       unsubStatusZh();
       unsubProgressZh();
+      unsubOfflineLib();
     };
   }, []);
 
@@ -462,15 +477,40 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     return sum + s.loadedEntriesCount;
   }, 0);
 
+  const handleImportCompanionArchive = async () => {
+    setLibraryActionErr(null);
+    setLibraryActionMsg(null);
+    setIsImportingCompanion(true);
+    try {
+      const res = await offlineLibraryService.importCompanionArchive();
+      setLibraryActionMsg(
+        `Companion Offline Dictionary Archive v${res.libraryVersion} verified and imported (${res.importedPacksCount} compressed pack(s) ready offline).`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'LIBRARY_IMPORT_CANCELLED') {
+        setLibraryActionErr(
+          err instanceof Error ? err.message : 'Unable to import companion dictionary archive.'
+        );
+      }
+    } finally {
+      setIsImportingCompanion(false);
+    }
+  };
+
   const handleInstallOrResumeEnglish = async () => {
     setEnglishActionError(null);
     setEnglishVerifyMsg(null);
     setDownloadingCode('en');
     try {
-      await englishPackService.installEnglishPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('en', 'core')) {
+        await offlineLibraryService.extractPack('en', 'core');
+      } else {
+        await englishPackService.installEnglishPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setEnglishActionError(
           err instanceof Error ? err.message : 'Unable to install offline English SQLite pack.'
         );
@@ -525,10 +565,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setHausaVerifyMsg(null);
     setDownloadingCode('ha');
     try {
-      await hausaPackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ha', 'core')) {
+        await offlineLibraryService.extractPack('ha', 'core');
+      } else {
+        await hausaPackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setHausaActionError(
           err instanceof Error ? err.message : 'Unable to install offline Hausa SQLite pack.'
         );
@@ -583,7 +627,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setHausaVerifyMsg(null);
     setIsHausaExtendedBusy(true);
     try {
-      await hausaPackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ha', 'extended')) {
+        await offlineLibraryService.extractPack('ha', 'extended');
+      } else {
+        await hausaPackService.installExtendedPack();
+      }
       setHausaVerifyMsg('Hausa Extended Companion Pack installed (examples, multi-sense, etymology & conflicts ready).');
     } catch (err) {
       setHausaActionError(err instanceof Error ? err.message : 'Unable to install Hausa Extended pack.');
@@ -622,10 +670,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setYorubaVerifyMsg(null);
     setDownloadingCode('yo');
     try {
-      await yorubaPackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('yo', 'core')) {
+        await offlineLibraryService.extractPack('yo', 'core');
+      } else {
+        await yorubaPackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setYorubaActionError(
           err instanceof Error ? err.message : 'Unable to install offline Yoruba SQLite pack.'
         );
@@ -683,7 +735,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setYorubaVerifyMsg(null);
     setIsYorubaExtendedBusy(true);
     try {
-      await yorubaPackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('yo', 'extended')) {
+        await offlineLibraryService.extractPack('yo', 'extended');
+      } else {
+        await yorubaPackService.installExtendedPack();
+      }
       setYorubaVerifyMsg(
         'Yoruba Extended Companion Pack installed (multi-sense definitions, Tatoeba examples, etymology & conflicts ready).'
       );
@@ -728,10 +784,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setArabicVerifyMsg(null);
     setDownloadingCode('ar');
     try {
-      await arabicPackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ar', 'core')) {
+        await offlineLibraryService.extractPack('ar', 'core');
+      } else {
+        await arabicPackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setArabicActionError(
           err instanceof Error ? err.message : 'Unable to install offline Arabic SQLite pack.'
         );
@@ -789,7 +849,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setArabicVerifyMsg(null);
     setIsArabicExtendedBusy(true);
     try {
-      await arabicPackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ar', 'extended')) {
+        await offlineLibraryService.extractPack('ar', 'extended');
+      } else {
+        await arabicPackService.installExtendedPack();
+      }
       setArabicVerifyMsg(
         'Arabic Extended Companion Pack installed (Semitic roots, additional senses, Tatoeba examples & conflict reviews ready).'
       );
@@ -834,10 +898,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setFrenchVerifyMsg(null);
     setDownloadingCode('fr');
     try {
-      await frenchPackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('fr', 'core')) {
+        await offlineLibraryService.extractPack('fr', 'core');
+      } else {
+        await frenchPackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setFrenchActionError(
           err instanceof Error ? err.message : 'Unable to install offline French SQLite pack.'
         );
@@ -895,7 +963,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setFrenchVerifyMsg(null);
     setIsFrenchExtendedBusy(true);
     try {
-      await frenchPackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('fr', 'extended')) {
+        await offlineLibraryService.extractPack('fr', 'extended');
+      } else {
+        await frenchPackService.installExtendedPack();
+      }
       setFrenchVerifyMsg(
         'French Extended Companion Pack installed (conjugation tables, multi-sense definitions, Tatoeba examples, etymology & conflict reviews ready).'
       );
@@ -940,10 +1012,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setFulfuldeVerifyMsg(null);
     setDownloadingCode('ff');
     try {
-      await fulfuldePackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ff', 'core')) {
+        await offlineLibraryService.extractPack('ff', 'core');
+      } else {
+        await fulfuldePackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setFulfuldeActionError(
           err instanceof Error ? err.message : 'Unable to install offline Fulfulde SQLite pack.'
         );
@@ -1001,7 +1077,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setFulfuldeVerifyMsg(null);
     setIsFulfuldeExtendedBusy(true);
     try {
-      await fulfuldePackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('ff', 'extended')) {
+        await offlineLibraryService.extractPack('ff', 'extended');
+      } else {
+        await fulfuldePackService.installExtendedPack();
+      }
       setFulfuldeVerifyMsg(
         'Fulfulde Extended Companion Pack installed (multi-sense definitions, Tatoeba examples, etymology & conflict review records ready).'
       );
@@ -1046,10 +1126,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setChineseVerifyMsg(null);
     setDownloadingCode('zh');
     try {
-      await chinesePackService.installPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('zh', 'core')) {
+        await offlineLibraryService.extractPack('zh', 'core');
+      } else {
+        await chinesePackService.installPack();
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'DOWNLOAD_CANCELLED') {
+      if (code !== 'DOWNLOAD_CANCELLED' && code !== 'INSTALL_CANCELLED') {
         setChineseActionError(
           err instanceof Error ? err.message : 'Unable to install offline Chinese SQLite pack.'
         );
@@ -1107,7 +1191,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
     setChineseVerifyMsg(null);
     setIsChineseExtendedBusy(true);
     try {
-      await chinesePackService.installExtendedPack();
+      if (englishPackService.isNativeAndroid() && offlineLibraryService.isLocallyAvailable('zh', 'extended')) {
+        await offlineLibraryService.extractPack('zh', 'extended');
+      } else {
+        await chinesePackService.installExtendedPack();
+      }
       setChineseVerifyMsg(
         'Chinese Extended Companion Pack installed (multi-sense definitions, Kaikki examples, etymologies, synonyms & conflict review records ready).'
       );
@@ -1174,16 +1262,22 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
         backupScope,
         selectedLanguages: selected,
         includeExtended: backupIncludeExtended,
+        forceEmbedAll: backupForceEmbedAll,
         includeEnglishPack: backupScope === 'full' ? englishStatus.installed : backupSelectedLangs.includes('en'),
       });
       const totalMb = (summary.totalUncompressedBytes / (1024 * 1024)).toFixed(2);
+      const savedMb = (summary.deduplicatedSavedBytes / (1024 * 1024)).toFixed(2);
       const langsLabel =
         summary.languageInventory.length > 0
           ? summary.languageInventory.map((c) => c.toUpperCase()).join(', ')
           : 'preferences only';
+      const dedupDetail =
+        summary.libraryRefPacksCount > 0
+          ? ` · ${summary.libraryRefPacksCount} library-ref, ${summary.embeddedPacksCount} embedded (saved ${savedMb} MiB)`
+          : '';
       const detailText =
         summary.packsCount > 0
-          ? `${summary.packsCount} SQLite DB(s) (${totalMb} MiB) across [${langsLabel}]`
+          ? `${summary.packsCount} SQLite DB(s) (${totalMb} MiB) across [${langsLabel}]${dedupDetail}`
           : `state & preferences (${langsLabel})`;
       setBackupStatusMsg(
         `Universal backup v${summary.formatVersion} saved: ${detailText}. SHA-256 checksums recorded in manifest.`
@@ -1266,8 +1360,14 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
         summary.restoredSqlitePacksCount > 0
           ? `${summary.restoredSqlitePacksCount} SQLite DB(s) [${restoredLangsLabel}]`
           : `${summary.restoredPackCount} pack state(s)`;
+      const missingDetail =
+        summary.missingLibraryPacks && summary.missingLibraryPacks.length > 0
+          ? ` · ${summary.missingLibraryPacks.length} library-ref pack(s) unavailable locally (${summary.missingLibraryPacks
+              .map((m) => `${m.lang.toUpperCase()} ${m.packLayer}`)
+              .join(', ')}) — import Companion Archive to restore them.`
+          : '';
       setBackupStatusMsg(
-        `Restored backup v${summary.formatVersion}: ${sqliteDetail}, ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline.`
+        `Restored backup v${summary.formatVersion}: ${sqliteDetail}, ${summary.restoredSavedWordsCount} saved words, and ${summary.restoredCollectionsCount} collections offline.${missingDetail}`
       );
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -1399,6 +1499,59 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Offline Dictionary Library Banner */}
+      <section className="mb-5 rounded-3xl bg-[#EEF4F0]/90 dark:bg-[#15231D] border border-[#204031]/20 dark:border-[#7E9E88]/25 p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-[#204031] dark:text-[#7E9E88] flex items-center gap-2">
+              <PackageOpen className="w-4 h-4" />
+              <span>Offline Dictionary Library v{offlineLibraryStatus.libraryVersion}</span>
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {offlineLibraryStatus.bundledPacksCount} compressed pack(s) in APK
+              {offlineLibraryStatus.companionPacksCount > 0
+                ? ` · ${offlineLibraryStatus.companionPacksCount} imported from Companion Archive`
+                : ' · Import Companion Archive (~212 MB) for Arabic, French & Chinese offline'}
+              {offlineLibraryStatus.totalInstalledBytes > 0
+                ? ` · ${(offlineLibraryStatus.totalInstalledBytes / (1024 * 1024)).toFixed(1)} MB unpacked`
+                : ''}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsLibraryModalOpen(true)}
+              className="h-9 px-3.5 rounded-xl bg-[#1B382B] hover:bg-[#142A20] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <PackageOpen className="w-3.5 h-3.5" />
+              <span>Choose Dictionaries</span>
+            </button>
+            {isNativeAndroid && (
+              <button
+                type="button"
+                disabled={isImportingCompanion || isBackupBusy}
+                onClick={() => void handleImportCompanionArchive()}
+                className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#1F372C] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isImportingCompanion ? 'Importing...' : 'Import Companion Archive'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {libraryActionMsg && (
+          <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-xs text-emerald-800 dark:text-emerald-200">
+            {libraryActionMsg}
+          </div>
+        )}
+        {libraryActionErr && (
+          <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <span>{libraryActionErr}</span>
+          </div>
+        )}
+      </section>
 
       {/* Language Packs List */}
       <div className="space-y-4">
@@ -3245,11 +3398,11 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
               <span>Universal Offline Backup &amp; Recovery</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Streaming ZIP backup protecting every installed Core and Extended SQLite dictionary across all 7 languages (English, Hausa, Yoruba, Fulfulde, Arabic, French, Chinese) plus saved words and collections. Compatible with legacy v1 English-only backups.
+              Deduplicated streaming ZIP backup (v3) protecting every installed Core and Extended SQLite dictionary across all 7 languages plus saved words and collections. Packs matching your local offline library store lightweight verified references instead of duplicating database bytes. Backward-compatible with v1 and v2 backups.
             </p>
           </div>
           <span className="text-[11px] font-mono px-2 py-0.5 rounded-lg bg-[#EEF4F0] dark:bg-[#1F372C] text-[#204031] dark:text-[#7E9E88]">
-            {isNativeAndroid ? '.lexicabackup v2 (SAF)' : '.lexicabackup.json v2'}
+            {isNativeAndroid ? '.lexicabackup v3 (Deduplicated SAF)' : '.lexicabackup.json v3'}
           </span>
         </div>
 
@@ -3284,15 +3437,26 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
               </button>
             </div>
 
-            <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={backupIncludeExtended}
-                onChange={(e) => setBackupIncludeExtended(e.target.checked)}
-                className="rounded accent-[#1B382B]"
-              />
-              <span>Include Extended companion packs</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={backupIncludeExtended}
+                  onChange={(e) => setBackupIncludeExtended(e.target.checked)}
+                  className="rounded accent-[#1B382B]"
+                />
+                <span>Include Extended companion packs</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={backupForceEmbedAll}
+                  onChange={(e) => setBackupForceEmbedAll(e.target.checked)}
+                  className="rounded accent-[#1B382B]"
+                />
+                <span>Force embed all DBs</span>
+              </label>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -3397,6 +3561,9 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
               <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {inspectedBackup.createdAtIso.slice(0, 19).replace('T', ' ')} ·{' '}
                 {(inspectedBackup.totalUncompressedBytes / (1024 * 1024)).toFixed(2)} MiB
+                {inspectedBackup.libraryRefPacksCount > 0
+                  ? ` · ${inspectedBackup.libraryRefPacksCount} library-ref / ${inspectedBackup.embeddedPacksCount} embedded`
+                  : ''}
               </span>
             </div>
             {inspectedBackup.languageInventory.length > 0 && (
@@ -3511,6 +3678,12 @@ export const LanguageLibraryScreen: React.FC<LanguageLibraryScreenProps> = ({
         onClose={() => setAttributionModalState(null)}
         initialTab={attributionModalState?.tab || 'sources'}
         language={attributionModalState?.lang || 'ha'}
+      />
+
+      <FirstLaunchLibraryModal
+        isOpen={isLibraryModalOpen}
+        onClose={() => setIsLibraryModalOpen(false)}
+        onCompleted={() => onPreferencesUpdated?.()}
       />
     </div>
   );
